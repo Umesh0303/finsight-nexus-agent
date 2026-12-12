@@ -24,5 +24,5 @@ async def test_task_endpoints_require_auth_in_phase_2(client: AsyncClient) -> No
     status_resp = await client.get(f"/api/v1/agent/tasks/{task_id}")
     assert status_resp.status_code == 401
 
-    events_resp = await client.get(f"/api/v1/agent/tasks/{task_id}/events")
+    events_resp = await client.get(f"/api/v1/agent/tasks/{task_id}/result")
     assert events_resp.status_code == 401

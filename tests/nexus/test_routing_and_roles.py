@@ -1,0 +1,129 @@
+"""Tests for NEXUS intent classification, planning, and role-based routing."""
+
+from uuid import uuid4
+
+import pytest
+from src.agents.nexus.classifier import IntentClassifier
+from src.agents.nexus.orchestrator import NexusOrchestrator
+from src.agents.nexus.schemas import ExecutionStrategy, IntentCategory
+from src.api.exceptions import AuthorizationError
+from src.audit.service import AuditService
+from src.identity.models import DashboardRole, DataScope, IdentityContext
+from src.permissions.controller import PermissionEngine
+from src.schemas.tasks import AgentName, TaskStatus
+
+
+def _identity(role: DashboardRole, scope: DataScope) -> IdentityContext:
+    return IdentityContext(
+        user_id=uuid4(),
+        role=role,
+        account_status="active",
+        request_id="req-nexus-routing",
+        authorized_scope=scope,
+    )
+
+
+def test_intent_classifier_routes_selectively() -> None:
+    classifier = IntentClassifier()
+    intent_fin, agents_fin = classifier.classify(
+        "Analyze customer account balances and spending trends"
+    )
+    assert intent_fin == IntentCategory.FINANCIAL_INTELLIGENCE
+    assert agents_fin == [AgentName.FINN]
+
+    intent_fraud, agents_fraud = classifier.classify("Investigate suspicious fraud velocity alerts")
+    assert intent_fraud == IntentCategory.FRAUD_INVESTIGATION
+    assert agents_fraud == [AgentName.SHERLOCK]
+
+    intent_biz, agents_biz = classifier.classify(
+        "Compare merchant revenue and customer segmentation"
+    )
+    assert intent_biz == IntentCategory.BUSINESS_INTELLIGENCE
+    assert agents_biz == [AgentName.ATLAS]
+
+    intent_multi, agents_multi = classifier.classify(
+        "Check spending trends, suspicious anomalies, and merchant revenue"
+    )
+    assert intent_multi == IntentCategory.MULTI_DOMAIN
+    assert set(agents_multi) == {AgentName.FINN, AgentName.SHERLOCK, AgentName.ATLAS}
+
+    intent_none, agents_none = classifier.classify("Hello there, what time is it?")
+    assert intent_none == IntentCategory.UNRELATED
+    assert agents_none == []
+
+
+async def test_admin_can_invoke_all_three_sub_agents() -> None:
+    engine = PermissionEngine(audit_service=AuditService())
+    orch = NexusOrchestrator(permission_engine=engine)
+    status, plan, result, error = await orch.run_task(
+        task_id=uuid4(),
+        identity=_identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE),
+        query="Analyze spending trends, fraud alerts, and merchant performance",
+    )
+    assert error is None
+    assert status == TaskStatus.COMPLETED
+    assert plan is not None
+    assert set(plan.selected_agents) == {AgentName.FINN, AgentName.SHERLOCK, AgentName.ATLAS}
+    assert result is not None
+    assert result.contains_mock_data is True
+
+
+async def test_risk_analyst_cannot_invoke_atlas() -> None:
+    engine = PermissionEngine(audit_service=AuditService())
+    orch = NexusOrchestrator(permission_engine=engine)
+    status, plan, result, _ = await orch.run_task(
+        task_id=uuid4(),
+        identity=_identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE),
+        query="Analyze spending patterns, fraud alerts, and merchant revenue",
+    )
+    assert status == TaskStatus.COMPLETED
+    assert plan is not None
+    assert AgentName.ATLAS in plan.denied_agents
+    assert AgentName.ATLAS not in plan.selected_agents
+    assert set(plan.selected_agents) == {AgentName.FINN, AgentName.SHERLOCK}
+    assert result is not None
+    assert any("not authorized to invoke: atlas" in lim for lim in result.limitations)
+
+
+async def test_business_analyst_cannot_invoke_sherlock() -> None:
+    engine = PermissionEngine(audit_service=AuditService())
+    orch = NexusOrchestrator(permission_engine=engine)
+    status, plan, result, _ = await orch.run_task(
+        task_id=uuid4(),
+        identity=_identity(DashboardRole.BUSINESS_ANALYST, DataScope.BUSINESS_SCOPE),
+        query="Analyze spending patterns, fraud alerts, and merchant revenue",
+    )
+    assert status == TaskStatus.COMPLETED
+    assert plan is not None
+    assert AgentName.SHERLOCK in plan.denied_agents
+    assert AgentName.SHERLOCK not in plan.selected_agents
+    assert set(plan.selected_agents) == {AgentName.FINN, AgentName.ATLAS}
+    assert result is not None
+    assert any("not authorized to invoke: sherlock" in lim for lim in result.limitations)
+
+
+async def test_customer_is_rejected_by_nexus() -> None:
+    engine = PermissionEngine(audit_service=AuditService())
+    orch = NexusOrchestrator(permission_engine=engine)
+    with pytest.raises(AuthorizationError):
+        await orch.run_task(
+            task_id=uuid4(),
+            identity=_identity(DashboardRole.CUSTOMER, DataScope.NONE),
+            query="Analyze my account balances",
+        )
+
+
+async def test_unrelated_query_invokes_zero_sub_agents() -> None:
+    engine = PermissionEngine(audit_service=AuditService())
+    orch = NexusOrchestrator(permission_engine=engine)
+    status, plan, result, _ = await orch.run_task(
+        task_id=uuid4(),
+        identity=_identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE),
+        query="Good morning",
+    )
+    assert status == TaskStatus.COMPLETED
+    assert plan is not None
+    assert plan.execution_strategy == ExecutionStrategy.NONE
+    assert plan.selected_agents == []
+    assert result is not None
+    assert result.findings == []

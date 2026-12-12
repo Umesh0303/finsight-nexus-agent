@@ -1,17 +1,20 @@
 """FastAPI application factory and lifespan management."""
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from src.agents.nexus.orchestrator import NexusOrchestrator
 from src.api.exceptions import register_exception_handlers
 from src.api.middleware import CorrelationIdMiddleware
 from src.api.v1.router import api_v1_router
 from src.audit.service import AuditService
 from src.config.logging import configure_logging, get_logger
 from src.config.settings import Settings, get_settings
+from src.memory.task_store import InMemoryTaskRepository
 from src.permissions.controller import PermissionEngine
 
 logger = get_logger(__name__)
@@ -29,6 +32,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         integration_readiness=settings.integration_readiness(),
     )
     yield
+    bg_tasks: set[asyncio.Task[None]] = getattr(app.state, "background_tasks", set())
+    if bg_tasks:
+        await asyncio.gather(*list(bg_tasks), return_exceptions=True)
     logger.info("service_stopping", app_name=settings.app_name)
 
 
@@ -50,8 +56,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = resolved_settings
     audit_service = AuditService()
+    permission_engine = PermissionEngine(audit_service=audit_service)
     app.state.audit_service = audit_service
-    app.state.permission_engine = PermissionEngine(audit_service=audit_service)
+    app.state.permission_engine = permission_engine
+    app.state.task_repository = InMemoryTaskRepository()
+    app.state.nexus_orchestrator = NexusOrchestrator(permission_engine=permission_engine)
+    app.state.background_tasks = set()
+    app.state.active_tasks = {}
 
     app.add_middleware(
         CORSMiddleware,

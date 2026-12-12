@@ -37,6 +37,10 @@ class AuditEventType(StrEnum):
     INVALID_CUSTOMER_SCOPE = "invalid_customer_scope"
     INVALID_FIELD_REQUEST = "invalid_field_request"
     PERMISSION_VIOLATION = "permission_violation"
+    TASK_SUBMITTED = "task_submitted"
+    TASK_COMPLETED = "task_completed"
+    TASK_FAILED = "task_failed"
+    TASK_CANCELLED = "task_cancelled"
 
 
 def sanitize_audit_metadata(raw: dict[str, Any]) -> dict[str, Any]:

@@ -6,6 +6,7 @@ from typing import Annotated, Any
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from src.agents.nexus.orchestrator import NexusOrchestrator
 from src.api.exceptions import AuthenticationError, AuthorizationError
 from src.audit.models import AuditEventType
 from src.audit.service import AuditService
@@ -14,6 +15,7 @@ from src.data_access.supabase_repo import SupabasePostgRESTRepository, SupabaseP
 from src.identity.jwt_verifier import SupabaseJWTVerifier
 from src.identity.models import DashboardRole, IdentityContext
 from src.identity.resolver import IdentityService
+from src.memory.task_store import InMemoryTaskRepository
 from src.permissions.controller import PermissionEngine
 from src.permissions.models import AgentExecutionContext, CustomerDataRequest, PermissionDecision
 from src.schemas.tasks import AgentName
@@ -42,6 +44,29 @@ def get_permission_engine(
     engine = PermissionEngine(audit_service=audit_service)
     request.app.state.permission_engine = engine
     return engine
+
+
+def get_task_repository(request: Request) -> InMemoryTaskRepository:
+    """Return application-scoped development task repository."""
+    repo = getattr(request.app.state, "task_repository", None)
+    if isinstance(repo, InMemoryTaskRepository):
+        return repo
+    repo = InMemoryTaskRepository()
+    request.app.state.task_repository = repo
+    return repo
+
+
+def get_nexus_orchestrator(
+    request: Request,
+    permission_engine: Annotated[PermissionEngine, Depends(get_permission_engine)],
+) -> NexusOrchestrator:
+    """Return application-scoped NexusOrchestrator."""
+    orch = getattr(request.app.state, "nexus_orchestrator", None)
+    if isinstance(orch, NexusOrchestrator):
+        return orch
+    orch = NexusOrchestrator(permission_engine=permission_engine)
+    request.app.state.nexus_orchestrator = orch
+    return orch
 
 
 def get_identity_service(

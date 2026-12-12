@@ -1,5 +1,6 @@
 """Tests for the Role x Agent permission matrix and FastAPI endpoint enforcement."""
 
+import asyncio
 import time
 from uuid import UUID, uuid4
 
@@ -176,10 +177,13 @@ async def test_fastapi_endpoints_enforce_role_matrix() -> None:
         )
         assert r_audit.status_code == 403
 
-        # Business Analyst passes auth/role gate on /agent/tasks -> hits Phase 2 501 stub
+        # Business Analyst passes auth/role gate on /agent/tasks -> 202 Accepted in Phase 3
         r_task = await client.post(
             "/api/v1/agent/tasks",
             json={"query": "Summarize top merchant categories for Q3"},
             headers={"Authorization": f"Bearer {_tok(analyst_id)}"},
         )
-        assert r_task.status_code == 501
+        assert r_task.status_code == 202
+        assert "request_id" in r_task.json()
+        if app.state.background_tasks:
+            await asyncio.gather(*list(app.state.background_tasks), return_exceptions=True)

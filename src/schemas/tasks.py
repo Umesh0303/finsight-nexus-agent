@@ -48,6 +48,12 @@ class AgentTaskCreateRequest(BaseModel):
         default=None,
         description="Optional target customer UUID (validated server-side against role scope).",
     )
+    idempotency_key: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=128,
+        description="Optional caller-supplied key to prevent duplicate task creation.",
+    )
     metadata: dict[str, Any] = Field(
         default_factory=dict,
         description="Optional non-authoritative client context (e.g., dashboard view).",

@@ -1,0 +1,237 @@
+"""Controlled parallel & sequential sub-agent execution manager."""
+
+import asyncio
+import time
+from collections import OrderedDict
+from typing import Any
+from uuid import UUID
+
+from src.agents.interfaces import SubAgentAdapter
+from src.agents.nexus.schemas import (
+    ExecutionPlan,
+    ExecutionStrategy,
+    SubAgentResponse,
+    SubAgentTaskInput,
+)
+from src.permissions.models import AgentExecutionContext
+from src.schemas.tasks import AgentName
+
+
+class RetryableAgentError(RuntimeError):
+    """Transient sub-agent error eligible for bounded retry."""
+
+
+class ExecutionManager:
+    """Executes permitted sub-agent tasks with concurrency, timeout, retry, and idempotency."""
+
+    def __init__(
+        self,
+        *,
+        adapters: dict[AgentName, SubAgentAdapter],
+        max_concurrency: int = 3,
+        timeout_seconds: float = 5.0,
+        max_retries: int = 1,
+        max_cached_results: int = 1000,
+    ) -> None:
+        self._adapters = adapters
+        self._max_concurrency = max(1, max_concurrency)
+        self._timeout_seconds = timeout_seconds
+        self._max_retries = max(0, max_retries)
+        self._max_cached_results = max(1, max_cached_results)
+        self._state_lock = asyncio.Lock()
+        self._in_flight: dict[tuple[UUID, AgentName], asyncio.Task[SubAgentResponse]] = {}
+        self._completed_results: OrderedDict[tuple[UUID, AgentName], SubAgentResponse] = (
+            OrderedDict()
+        )
+
+    async def execute_plan(
+        self,
+        *,
+        plan: ExecutionPlan,
+        authorized_contexts: dict[AgentName, AgentExecutionContext],
+    ) -> list[SubAgentResponse]:
+        """Run sub-tasks sequentially or in parallel according to the ExecutionPlan."""
+        if not plan.sub_tasks or plan.execution_strategy == ExecutionStrategy.NONE:
+            return []
+
+        if plan.execution_strategy == ExecutionStrategy.SEQUENTIAL:
+            return await self._execute_sequential(plan.sub_tasks, authorized_contexts)
+
+        return await self._execute_parallel(plan.sub_tasks, authorized_contexts)
+
+    async def _execute_sequential(
+        self,
+        sub_tasks: list[SubAgentTaskInput],
+        authorized_contexts: dict[AgentName, AgentExecutionContext],
+    ) -> list[SubAgentResponse]:
+        responses: list[SubAgentResponse] = []
+        upstream_by_agent: dict[str, dict[str, Any]] = {}
+
+        for task in sub_tasks:
+            enriched_context = {
+                dep.value: upstream_by_agent[dep.value]
+                for dep in task.depends_on
+                if dep.value in upstream_by_agent
+            }
+            enriched_task = (
+                task.model_copy(update={"upstream_context": enriched_context})
+                if enriched_context
+                else task
+            )
+            resp = await self._execute_single(enriched_task, authorized_contexts)
+            responses.append(resp)
+            upstream_by_agent[resp.agent_name.value] = {
+                "execution_status": resp.execution_status,
+                "findings": resp.findings,
+                "confidence": resp.confidence,
+            }
+        return responses
+
+    async def _execute_parallel(
+        self,
+        sub_tasks: list[SubAgentTaskInput],
+        authorized_contexts: dict[AgentName, AgentExecutionContext],
+    ) -> list[SubAgentResponse]:
+        semaphore = asyncio.Semaphore(self._max_concurrency)
+
+        async def _guarded(task: SubAgentTaskInput) -> SubAgentResponse:
+            async with semaphore:
+                return await self._execute_single(task, authorized_contexts)
+
+        tasks = [asyncio.create_task(_guarded(t)) for t in sub_tasks]
+        try:
+            results = await asyncio.gather(*tasks)
+            return list(results)
+        except BaseException:
+            for t in tasks:
+                if not t.done():
+                    t.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
+
+    async def _execute_single(
+        self,
+        task: SubAgentTaskInput,
+        authorized_contexts: dict[AgentName, AgentExecutionContext],
+    ) -> SubAgentResponse:
+        agent_ctx = authorized_contexts.get(task.target_agent)
+        adapter = self._adapters.get(task.target_agent)
+        if agent_ctx is None or adapter is None:
+            return SubAgentResponse(
+                agent_name=task.target_agent,
+                execution_status="failed",
+                limitations=[
+                    f"Agent '{task.target_agent.value}' is not authorized or has no adapter."
+                ],
+                is_mock=True,
+            )
+
+        # Defense-in-depth: ensure trusted AgentExecutionContext matches target agent
+        if agent_ctx.agent != task.target_agent:
+            return SubAgentResponse(
+                agent_name=task.target_agent,
+                execution_status="failed",
+                limitations=[
+                    f"Agent context mismatch for '{task.target_agent.value}'."
+                ],
+                is_mock=True,
+            )
+
+        dedup_key = (task.task_id, task.target_agent)
+        is_owner = False
+
+        async with self._state_lock:
+            if dedup_key in self._completed_results:
+                self._completed_results.move_to_end(dedup_key)
+                return SubAgentResponse(
+                    agent_name=task.target_agent,
+                    execution_status="failed",
+                    limitations=[
+                        (
+                            f"Duplicate execution prevented for "
+                            f"({task.task_id}, {task.target_agent.value})."
+                        )
+                    ],
+                    is_mock=True,
+                )
+
+            in_flight_task = self._in_flight.get(dedup_key)
+            if in_flight_task is None:
+                in_flight_task = asyncio.create_task(
+                    self._run_with_retries(task, agent_ctx, adapter)
+                )
+                self._in_flight[dedup_key] = in_flight_task
+                is_owner = True
+
+        if not is_owner:
+            # Share the in-flight execution result without invoking the adapter twice
+            return await asyncio.shield(in_flight_task)
+
+        try:
+            result = await in_flight_task
+        except asyncio.CancelledError:
+            async with self._state_lock:
+                self._in_flight.pop(dedup_key, None)
+            raise
+        except Exception:
+            async with self._state_lock:
+                self._in_flight.pop(dedup_key, None)
+            raise
+
+        async with self._state_lock:
+            self._in_flight.pop(dedup_key, None)
+            self._completed_results[dedup_key] = result
+            if len(self._completed_results) > self._max_cached_results:
+                self._completed_results.popitem(last=False)
+        return result
+
+    async def _run_with_retries(
+        self,
+        task: SubAgentTaskInput,
+        agent_ctx: AgentExecutionContext,
+        adapter: SubAgentAdapter,
+    ) -> SubAgentResponse:
+        start = time.perf_counter()
+        last_error: str | None = None
+        attempts = self._max_retries + 1
+
+        for attempt in range(attempts):
+            try:
+                return await asyncio.wait_for(
+                    adapter.execute(task, agent_ctx),
+                    timeout=self._timeout_seconds,
+                )
+            except TimeoutError:
+                duration_ms = round((time.perf_counter() - start) * 1000, 3)
+                return SubAgentResponse(
+                    agent_name=task.target_agent,
+                    execution_status="timeout",
+                    limitations=[
+                        f"Agent '{task.target_agent.value}' timed out after "
+                        f"{self._timeout_seconds}s."
+                    ],
+                    execution_duration_ms=duration_ms,
+                    is_mock=True,
+                )
+            except asyncio.CancelledError:
+                # Never swallow or retry cancellation; propagate to halt workflow
+                raise
+            except RetryableAgentError as exc:
+                last_error = str(exc)
+                if attempt + 1 < attempts:
+                    await asyncio.sleep(0.01)
+                    continue
+            except Exception as exc:
+                last_error = f"{type(exc).__name__}: {exc}"
+                break
+
+        duration_ms = round((time.perf_counter() - start) * 1000, 3)
+        return SubAgentResponse(
+            agent_name=task.target_agent,
+            execution_status="failed",
+            limitations=[
+                f"Agent '{task.target_agent.value}' failed: {last_error or 'unknown error'}."
+            ],
+            execution_duration_ms=duration_ms,
+            is_mock=True,
+        )
