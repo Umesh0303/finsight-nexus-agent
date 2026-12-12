@@ -3,7 +3,7 @@
 from typing import Any
 from uuid import UUID
 
-from src.agents.atlas.mock_adapter import MockAtlasAdapter
+from src.agents.atlas.agent import AtlasAgent
 from src.agents.finn.agent import FinnAgent
 from src.agents.interfaces import SubAgentAdapter
 from src.agents.nexus.classifier import IntentClassifier
@@ -39,7 +39,7 @@ class NexusOrchestrator:
         resolved_adapters: dict[AgentName, SubAgentAdapter] = adapters or {
             AgentName.FINN: FinnAgent(permission_engine=permission_engine),
             AgentName.SHERLOCK: SherlockAgent(permission_engine=permission_engine),
-            AgentName.ATLAS: MockAtlasAdapter(),
+            AgentName.ATLAS: AtlasAgent(permission_engine=permission_engine),
         }
         self._execution_manager = ExecutionManager(
             adapters=resolved_adapters,
