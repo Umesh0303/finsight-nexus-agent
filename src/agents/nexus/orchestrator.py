@@ -10,7 +10,7 @@ from src.agents.nexus.classifier import IntentClassifier
 from src.agents.nexus.planner import TaskPlanner
 from src.agents.nexus.router import AgentRouter
 from src.agents.nexus.schemas import AggregatedTaskResult, ExecutionPlan
-from src.agents.sherlock.mock_adapter import MockSherlockAdapter
+from src.agents.sherlock.agent import SherlockAgent
 from src.api.exceptions import AuthorizationError
 from src.identity.models import IdentityContext
 from src.orchestration.execution_manager import ExecutionManager
@@ -38,7 +38,7 @@ class NexusOrchestrator:
         self._router = AgentRouter(permission_engine)
         resolved_adapters: dict[AgentName, SubAgentAdapter] = adapters or {
             AgentName.FINN: FinnAgent(permission_engine=permission_engine),
-            AgentName.SHERLOCK: MockSherlockAdapter(),
+            AgentName.SHERLOCK: SherlockAgent(permission_engine=permission_engine),
             AgentName.ATLAS: MockAtlasAdapter(),
         }
         self._execution_manager = ExecutionManager(

@@ -81,10 +81,12 @@ async def test_authenticated_task_lifecycle_and_owner_isolation() -> None:
 
         # 3. Risk analyst submits task (202) with idempotency_key
         headers = {"Authorization": f"Bearer {_mint(risk_user)}"}
+        cust_id = str(uuid4())
         r_sub = await client.post(
             "/api/v1/agent/tasks",
             json={
                 "query": "Investigate suspicious fraud velocity alerts",
+                "customer_id": cust_id,
                 "idempotency_key": "idem-key-001",
             },
             headers=headers,
@@ -97,6 +99,7 @@ async def test_authenticated_task_lifecycle_and_owner_isolation() -> None:
             "/api/v1/agent/tasks",
             json={
                 "query": "Investigate suspicious fraud velocity alerts",
+                "customer_id": cust_id,
                 "idempotency_key": "idem-key-001",
             },
             headers=headers,
