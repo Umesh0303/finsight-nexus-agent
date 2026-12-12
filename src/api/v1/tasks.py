@@ -182,9 +182,7 @@ async def submit_agent_task(
             canonical_role=identity.role.value,
             metadata={"task_id": str(record.task_id)},
         )
-        bg_tasks: set[asyncio.Task[None]] = getattr(
-            request.app.state, "background_tasks", set()
-        )
+        bg_tasks: set[asyncio.Task[None]] = getattr(request.app.state, "background_tasks", set())
         request.app.state.background_tasks = bg_tasks
         active_tasks: dict[UUID, asyncio.Task[None]] = getattr(
             request.app.state, "active_tasks", {}
@@ -256,9 +254,7 @@ async def cancel_agent_task(
     if record.status == TaskStatus.CANCELLED:
         return _to_status_response(record)
 
-    active_tasks: dict[UUID, asyncio.Task[None]] = getattr(
-        request.app.state, "active_tasks", {}
-    )
+    active_tasks: dict[UUID, asyncio.Task[None]] = getattr(request.app.state, "active_tasks", {})
     running_task = active_tasks.get(task_id)
     if running_task is not None and not running_task.done():
         running_task.cancel()

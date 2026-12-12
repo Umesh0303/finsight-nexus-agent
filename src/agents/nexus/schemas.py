@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from src.identity.models import DashboardRole
+from src.identity.models import DashboardRole, IdentityContext
 from src.schemas.tasks import AgentName, TaskStatus
 
 
@@ -41,6 +41,7 @@ class SubAgentTaskInput(BaseModel):
     customer_id: UUID | None = None
     depends_on: list[AgentName] = Field(default_factory=list)
     upstream_context: dict[str, Any] = Field(default_factory=dict)
+    identity: IdentityContext | None = Field(default=None, exclude=True)
 
 
 class SubAgentResponse(BaseModel):

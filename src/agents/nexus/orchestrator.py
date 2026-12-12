@@ -4,7 +4,7 @@ from typing import Any
 from uuid import UUID
 
 from src.agents.atlas.mock_adapter import MockAtlasAdapter
-from src.agents.finn.mock_adapter import MockFinnAdapter
+from src.agents.finn.agent import FinnAgent
 from src.agents.interfaces import SubAgentAdapter
 from src.agents.nexus.classifier import IntentClassifier
 from src.agents.nexus.planner import TaskPlanner
@@ -37,7 +37,7 @@ class NexusOrchestrator:
         self._planner = TaskPlanner()
         self._router = AgentRouter(permission_engine)
         resolved_adapters: dict[AgentName, SubAgentAdapter] = adapters or {
-            AgentName.FINN: MockFinnAdapter(),
+            AgentName.FINN: FinnAgent(permission_engine=permission_engine),
             AgentName.SHERLOCK: MockSherlockAdapter(),
             AgentName.ATLAS: MockAtlasAdapter(),
         }

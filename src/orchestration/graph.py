@@ -56,8 +56,13 @@ def build_nexus_graph(
                 "status": TaskStatus.FAILED,
                 "error": exc.message,
             }
+        tasks_with_identity = [
+            t.model_copy(update={"identity": state["identity"]}) for t in authorized_plan.sub_tasks
+        ]
         return {
-            "plan": authorized_plan.model_copy(update={"status": TaskStatus.RUNNING}),
+            "plan": authorized_plan.model_copy(
+                update={"status": TaskStatus.RUNNING, "sub_tasks": tasks_with_identity}
+            ),
             "authorized_contexts": auth_contexts,
             "status": TaskStatus.RUNNING,
         }

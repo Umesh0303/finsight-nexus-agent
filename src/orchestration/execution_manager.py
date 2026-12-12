@@ -131,9 +131,7 @@ class ExecutionManager:
             return SubAgentResponse(
                 agent_name=task.target_agent,
                 execution_status="failed",
-                limitations=[
-                    f"Agent context mismatch for '{task.target_agent.value}'."
-                ],
+                limitations=[f"Agent context mismatch for '{task.target_agent.value}'."],
                 is_mock=True,
             )
 
