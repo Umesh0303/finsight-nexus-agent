@@ -1,5 +1,10 @@
 """NEXUS Autonomous Orchestrator Agent package."""
 
+from src.agents.nexus.action_planner import (
+    ActionPlanningError,
+    ActionPlanRequest,
+    DeterministicActionPlanner,
+)
 from src.agents.nexus.classifier import IntentClassifier
 from src.agents.nexus.decision_engine import (
     ConfidenceAssessment,
@@ -25,6 +30,8 @@ from src.agents.nexus.schemas import (
 )
 
 __all__ = [
+    "ActionPlanRequest",
+    "ActionPlanningError",
     "AgentRouter",
     "AggregatedTaskResult",
     "ConfidenceAssessment",
@@ -34,6 +41,7 @@ __all__ = [
     "DecisionRequest",
     "DecisionResult",
     "DecisionStatus",
+    "DeterministicActionPlanner",
     "DeterministicDecisionEngine",
     "ExecutionPlan",
     "ExecutionStrategy",
