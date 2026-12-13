@@ -41,6 +41,18 @@ class AuditEventType(StrEnum):
     TASK_COMPLETED = "task_completed"
     TASK_FAILED = "task_failed"
     TASK_CANCELLED = "task_cancelled"
+    ACTION_PROPOSED = "action_proposed"
+    ACTION_POLICY_DENIED = "action_policy_denied"
+    APPROVAL_REQUESTED = "approval_requested"
+    ACTION_APPROVED = "action_approved"
+    ACTION_REJECTED = "action_rejected"
+    ACTION_EXPIRED = "action_expired"
+    ACTION_CANCELLED = "action_cancelled"
+    ACTION_EXECUTION_STARTED = "action_execution_started"
+    ACTION_EXECUTION_COMPLETED = "action_execution_completed"
+    ACTION_EXECUTION_FAILED = "action_execution_failed"
+    ACTION_VERIFIED = "action_verified"
+    ACTION_VERIFICATION_REQUIRED = "action_verification_required"
 
 
 def sanitize_audit_metadata(raw: dict[str, Any]) -> dict[str, Any]:

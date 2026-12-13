@@ -8,10 +8,20 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from src.agents.nexus.orchestrator import NexusOrchestrator
 from src.api.exceptions import AuthenticationError, AuthorizationError
+from src.approvals.engine import HumanInTheLoopApprovalEngine
+from src.approvals.repository import InMemoryApprovalRepository
+from src.approvals.risk_policy_evaluator import DeterministicRiskPolicyEvaluator
 from src.audit.models import AuditEventType
 from src.audit.service import AuditService
 from src.config.settings import Settings, get_settings
 from src.data_access.supabase_repo import SupabasePostgRESTRepository, SupabaseProfileStore
+from src.execution.adapters import AllowlistedAdapterRegistry
+from src.execution.engine import ControlledActionExecutionEngine
+from src.execution.repository import InMemoryExecutionRepository
+from src.execution.verifier import (
+    DeterministicVerificationEngine,
+    InMemoryVerificationRepository,
+)
 from src.identity.jwt_verifier import SupabaseJWTVerifier
 from src.identity.models import DashboardRole, IdentityContext
 from src.identity.resolver import IdentityService
@@ -67,6 +77,88 @@ def get_nexus_orchestrator(
     orch = NexusOrchestrator(permission_engine=permission_engine)
     request.app.state.nexus_orchestrator = orch
     return orch
+
+
+def get_approval_repository(request: Request) -> InMemoryApprovalRepository:
+    """Return application-scoped Phase 8 approval repository."""
+    repo = getattr(request.app.state, "approval_repository", None)
+    if isinstance(repo, InMemoryApprovalRepository):
+        return repo
+    repo = InMemoryApprovalRepository()
+    request.app.state.approval_repository = repo
+    return repo
+
+
+def get_execution_repository(request: Request) -> InMemoryExecutionRepository:
+    """Return application-scoped Phase 8 execution repository."""
+    repo = getattr(request.app.state, "execution_repository", None)
+    if isinstance(repo, InMemoryExecutionRepository):
+        return repo
+    repo = InMemoryExecutionRepository()
+    request.app.state.execution_repository = repo
+    return repo
+
+
+def get_verification_repository(request: Request) -> InMemoryVerificationRepository:
+    """Return application-scoped Phase 8 verification repository."""
+    repo = getattr(request.app.state, "verification_repository", None)
+    if isinstance(repo, InMemoryVerificationRepository):
+        return repo
+    repo = InMemoryVerificationRepository()
+    request.app.state.verification_repository = repo
+    return repo
+
+
+def get_approval_engine(
+    request: Request,
+    approval_repo: Annotated[InMemoryApprovalRepository, Depends(get_approval_repository)],
+    permission_engine: Annotated[PermissionEngine, Depends(get_permission_engine)],
+    audit_service: Annotated[AuditService, Depends(get_audit_service)],
+) -> HumanInTheLoopApprovalEngine:
+    """Return application-scoped HumanInTheLoopApprovalEngine."""
+    engine = getattr(request.app.state, "approval_engine", None)
+    if isinstance(engine, HumanInTheLoopApprovalEngine):
+        return engine
+    evaluator = DeterministicRiskPolicyEvaluator(permission_engine=permission_engine)
+    engine = HumanInTheLoopApprovalEngine(
+        repository=approval_repo,
+        policy_evaluator=evaluator,
+        audit_service=audit_service,
+    )
+    request.app.state.approval_engine = engine
+    return engine
+
+
+def get_execution_engine(
+    request: Request,
+    approval_repo: Annotated[InMemoryApprovalRepository, Depends(get_approval_repository)],
+    execution_repo: Annotated[InMemoryExecutionRepository, Depends(get_execution_repository)],
+    verification_repo: Annotated[
+        InMemoryVerificationRepository, Depends(get_verification_repository)
+    ],
+    permission_engine: Annotated[PermissionEngine, Depends(get_permission_engine)],
+    audit_service: Annotated[AuditService, Depends(get_audit_service)],
+) -> ControlledActionExecutionEngine:
+    """Return application-scoped ControlledActionExecutionEngine."""
+    engine = getattr(request.app.state, "execution_engine", None)
+    if isinstance(engine, ControlledActionExecutionEngine):
+        return engine
+    evaluator = DeterministicRiskPolicyEvaluator(permission_engine=permission_engine)
+    verifier = DeterministicVerificationEngine(
+        repository=verification_repo,
+        audit_service=audit_service,
+    )
+    engine = ControlledActionExecutionEngine(
+        approval_repository=approval_repo,
+        execution_repository=execution_repo,
+        adapter_registry=AllowlistedAdapterRegistry(),
+        policy_evaluator=evaluator,
+        permission_engine=permission_engine,
+        audit_service=audit_service,
+        verifier=verifier,
+    )
+    request.app.state.execution_engine = engine
+    return engine
 
 
 def get_identity_service(

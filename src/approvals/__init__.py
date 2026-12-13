@@ -14,6 +14,8 @@ from src.approvals.catalog import (
     get_default_approval_ttl,
     is_restricted_action,
 )
+from src.approvals.engine import ApprovalEngineError, HumanInTheLoopApprovalEngine
+from src.approvals.repository import ApprovalRepository, InMemoryApprovalRepository
 from src.approvals.risk_policy_evaluator import (
     DeterministicRiskPolicyEvaluator,
     PolicyEvaluationRequest,
@@ -35,11 +37,15 @@ __all__ = [
     "ActionCatalogEntry",
     "ActionType",
     "ApprovalDecision",
+    "ApprovalEngineError",
     "ApprovalMetadata",
+    "ApprovalRepository",
     "ApprovalRequest",
     "ApprovalStatus",
     "DeterministicRiskPolicyEvaluator",
     "ExecutionMode",
+    "HumanInTheLoopApprovalEngine",
+    "InMemoryApprovalRepository",
     "PolicyEvaluationRequest",
     "PolicyEvaluationResult",
     "PolicyEvaluationStatus",
