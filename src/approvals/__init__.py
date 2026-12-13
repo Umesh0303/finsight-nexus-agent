@@ -14,6 +14,13 @@ from src.approvals.catalog import (
     get_default_approval_ttl,
     is_restricted_action,
 )
+from src.approvals.risk_policy_evaluator import (
+    DeterministicRiskPolicyEvaluator,
+    PolicyEvaluationRequest,
+    PolicyEvaluationResult,
+    PolicyEvaluationStatus,
+    PolicyReason,
+)
 from src.approvals.schemas import (
     ApprovalDecision,
     ApprovalMetadata,
@@ -31,7 +38,12 @@ __all__ = [
     "ApprovalMetadata",
     "ApprovalRequest",
     "ApprovalStatus",
+    "DeterministicRiskPolicyEvaluator",
     "ExecutionMode",
+    "PolicyEvaluationRequest",
+    "PolicyEvaluationResult",
+    "PolicyEvaluationStatus",
+    "PolicyReason",
     "ResourceType",
     "RestrictedActionCategory",
     "RestrictedActionEntry",
