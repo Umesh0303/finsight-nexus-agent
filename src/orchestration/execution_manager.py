@@ -3,6 +3,7 @@
 import asyncio
 import time
 from collections import OrderedDict
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -12,6 +13,11 @@ from src.agents.nexus.schemas import (
     ExecutionStrategy,
     SubAgentResponse,
     SubAgentTaskInput,
+)
+from src.orchestration.protocol import (
+    AgentRequestEnvelope,
+    AgentResponseEnvelope,
+    sanitize_shared_context,
 )
 from src.permissions.models import AgentExecutionContext
 from src.schemas.tasks import AgentName
@@ -80,11 +86,13 @@ class ExecutionManager:
             )
             resp = await self._execute_single(enriched_task, authorized_contexts)
             responses.append(resp)
-            upstream_by_agent[resp.agent_name.value] = {
-                "execution_status": resp.execution_status,
-                "findings": resp.findings,
-                "confidence": resp.confidence,
-            }
+            upstream_by_agent[resp.agent_name.value] = sanitize_shared_context(
+                {
+                    "execution_status": resp.execution_status,
+                    "findings": resp.findings,
+                    "confidence": resp.confidence,
+                }
+            )
         return responses
 
     async def _execute_parallel(
@@ -108,6 +116,88 @@ class ExecutionManager:
                     t.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             raise
+
+    async def dispatch_envelope(
+        self,
+        *,
+        envelope: AgentRequestEnvelope,
+        authorized_contexts: dict[AgentName, AgentExecutionContext],
+    ) -> AgentResponseEnvelope:
+        """Execute a validated AgentRequestEnvelope with deadline & scope enforcement."""
+        if envelope.permitted_scope != envelope.identity.authorized_scope:
+            return AgentResponseEnvelope(
+                request_id=envelope.request_id,
+                task_id=envelope.task_id,
+                correlation_id=envelope.correlation_id,
+                agent_name=envelope.target_agent,
+                execution_status="failed",
+                limitations=["Envelope permitted_scope does not match identity.authorized_scope."],
+                error="scope_mismatch",
+                period_label=envelope.analysis_period_label,
+            )
+
+        remaining_timeout: float | None = None
+        if envelope.deadline_utc is not None:
+            deadline = (
+                envelope.deadline_utc.replace(tzinfo=UTC)
+                if envelope.deadline_utc.tzinfo is None
+                else envelope.deadline_utc.astimezone(UTC)
+            )
+            remaining_timeout = (deadline - datetime.now(UTC)).total_seconds()
+            if remaining_timeout <= 0:
+                return AgentResponseEnvelope(
+                    request_id=envelope.request_id,
+                    task_id=envelope.task_id,
+                    correlation_id=envelope.correlation_id,
+                    agent_name=envelope.target_agent,
+                    execution_status="timeout",
+                    limitations=["Request deadline_utc expired before agent dispatch."],
+                    error="deadline_expired",
+                    period_label=envelope.analysis_period_label,
+                )
+
+        task = SubAgentTaskInput(
+            task_id=envelope.task_id,
+            target_agent=envelope.target_agent,
+            objective=envelope.intent,
+            upstream_context=sanitize_shared_context(envelope.approved_context_refs),
+            identity=envelope.identity,
+        )
+        try:
+            coro = self._execute_single(task, authorized_contexts)
+            raw_resp = (
+                await asyncio.wait_for(coro, timeout=min(self._timeout_seconds, remaining_timeout))
+                if remaining_timeout is not None
+                else await coro
+            )
+        except TimeoutError:
+            return AgentResponseEnvelope(
+                request_id=envelope.request_id,
+                task_id=envelope.task_id,
+                correlation_id=envelope.correlation_id,
+                agent_name=envelope.target_agent,
+                execution_status="timeout",
+                limitations=["Request exceeded envelope deadline_utc during execution."],
+                error="deadline_expired",
+                period_label=envelope.analysis_period_label,
+            )
+
+        return AgentResponseEnvelope(
+            request_id=envelope.request_id,
+            task_id=envelope.task_id,
+            correlation_id=envelope.correlation_id,
+            agent_name=raw_resp.agent_name,
+            execution_status=raw_resp.execution_status,
+            findings=raw_resp.findings,
+            metrics=dict(raw_resp.metrics),
+            evidence_references=raw_resp.evidence_references,
+            recommendations=raw_resp.recommendations,
+            data_source="synthetic_fixture" if raw_resp.is_mock else "supabase_rls",
+            is_mock=raw_resp.is_mock,
+            confidence=raw_resp.confidence,
+            limitations=raw_resp.limitations,
+            period_label=envelope.analysis_period_label,
+        )
 
     async def _execute_single(
         self,

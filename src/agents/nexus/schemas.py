@@ -94,12 +94,17 @@ class AggregatedTaskResult(BaseModel):
     task_id: UUID
     intent: IntentCategory
     selected_agents: list[AgentName]
+    successful_agents: list[AgentName] = Field(default_factory=list)
+    failed_agents: list[AgentName] = Field(default_factory=list)
     execution_strategy: ExecutionStrategy
     findings: list[dict[str, Any]] = Field(default_factory=list)
     evidence_references: list[dict[str, Any]] = Field(default_factory=list)
     recommendations: list[dict[str, Any]] = Field(default_factory=list)
     metrics: dict[str, Any] = Field(default_factory=dict)
     conflicts: list[ConflictItem] = Field(default_factory=list)
+    unresolved_conflicts: list[ConflictItem] = Field(default_factory=list)
+    data_sources: dict[str, str] = Field(default_factory=dict)
+    validation_issues: list[dict[str, Any]] = Field(default_factory=list)
     overall_confidence: float = Field(default=0.0, ge=0.0, le=1.0)
     limitations: list[str] = Field(default_factory=list)
     partial_success: bool = False

@@ -87,9 +87,12 @@ def build_nexus_graph(
         return {"agent_responses": responses}
 
     async def aggregate_and_validate(state: NexusGraphState) -> dict[str, Any]:
+        identity = state.get("identity")
+        corr_id = identity.request_id if identity is not None else None
         aggregated = aggregator.aggregate(
             plan=state["plan"],
             responses=state.get("agent_responses", []),
+            correlation_id=corr_id,
         )
         all_failed = bool(state.get("agent_responses")) and all(
             r.execution_status != "success" for r in state.get("agent_responses", [])
