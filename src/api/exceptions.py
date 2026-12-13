@@ -115,10 +115,26 @@ def register_exception_handlers(app: FastAPI) -> None:
             error_count=len(exc.errors()),
             correlation_id=correlation_id,
         )
+        sanitized_errors = [
+            {
+                **err,
+                **(
+                    {
+                        "ctx": {
+                            k: str(v) if isinstance(v, Exception) else v
+                            for k, v in err["ctx"].items()
+                        }
+                    }
+                    if isinstance(err.get("ctx"), dict)
+                    else {}
+                ),
+            }
+            for err in exc.errors()
+        ]
         payload = ErrorResponse(
             error_code="validation_error",
             message="Request validation failed.",
-            details=exc.errors(),
+            details=sanitized_errors,
             correlation_id=correlation_id,
         )
         return JSONResponse(

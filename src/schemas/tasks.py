@@ -1,11 +1,13 @@
 """Task lifecycle schemas and contracts for asynchronous agent execution (Phase 1+ foundation)."""
 
+import json
+import math
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class AgentName(StrEnum):
@@ -31,12 +33,61 @@ class TaskStatus(StrEnum):
     CANCELLED = "cancelled"
 
 
+_MAX_METADATA_BYTES = 4096
+_MAX_METADATA_DEPTH = 3
+_MAX_METADATA_TOP_KEYS = 20
+_MAX_METADATA_TOTAL_ITEMS = 50
+_MAX_METADATA_KEY_LEN = 64
+_MAX_METADATA_STR_LEN = 256
+
+
+def _validate_metadata_node(value: Any, *, depth: int, counter: list[int]) -> None:
+    """Recursively enforce depth, item count, type, and length bounds on metadata."""
+    counter[0] += 1
+    if counter[0] > _MAX_METADATA_TOTAL_ITEMS:
+        raise ValueError(
+            f"metadata exceeds maximum of {_MAX_METADATA_TOTAL_ITEMS} total items."
+        )
+    if depth > _MAX_METADATA_DEPTH:
+        raise ValueError(
+            f"metadata exceeds maximum nesting depth of {_MAX_METADATA_DEPTH}."
+        )
+    if value is None or isinstance(value, bool | int):
+        return
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError("metadata float values must be finite.")
+        return
+    if isinstance(value, str):
+        if len(value) > _MAX_METADATA_STR_LEN:
+            raise ValueError(
+                f"metadata string values must not exceed {_MAX_METADATA_STR_LEN} characters."
+            )
+        return
+    if isinstance(value, list):
+        for item in value:
+            _validate_metadata_node(item, depth=depth + 1, counter=counter)
+        return
+    if isinstance(value, dict):
+        for k, v in value.items():
+            if not isinstance(k, str) or not k or len(k) > _MAX_METADATA_KEY_LEN:
+                raise ValueError(
+                    f"metadata keys must be non-empty strings of at most "
+                    f"{_MAX_METADATA_KEY_LEN} characters."
+                )
+            _validate_metadata_node(v, depth=depth + 1, counter=counter)
+        return
+    raise ValueError(f"Unsupported metadata value type: {type(value).__name__}.")
+
+
 class AgentTaskCreateRequest(BaseModel):
     """Request payload for submitting an asynchronous task to NEXUS.
 
     Note: User identity and dashboard role are NEVER accepted from the request body;
     they will be resolved server-side from the verified Supabase JWT in Phase 2.
     """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     query: str = Field(
         ...,
@@ -58,6 +109,25 @@ class AgentTaskCreateRequest(BaseModel):
         default_factory=dict,
         description="Optional non-authoritative client context (e.g., dashboard view).",
     )
+
+    @field_validator("metadata")
+    @classmethod
+    def _validate_metadata(cls, value: dict[str, Any]) -> dict[str, Any]:
+        if len(value) > _MAX_METADATA_TOP_KEYS:
+            raise ValueError(
+                f"metadata must contain at most {_MAX_METADATA_TOP_KEYS} top-level keys."
+            )
+        counter = [0]
+        _validate_metadata_node(value, depth=1, counter=counter)
+        try:
+            serialized = json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("metadata must be JSON-serializable.") from exc
+        if len(serialized.encode("utf-8")) > _MAX_METADATA_BYTES:
+            raise ValueError(
+                f"metadata exceeds maximum serialized size of {_MAX_METADATA_BYTES} bytes."
+            )
+        return value
 
 
 class AgentTaskSubmissionResponse(BaseModel):

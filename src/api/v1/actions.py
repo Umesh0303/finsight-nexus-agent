@@ -28,7 +28,7 @@ router = APIRouter(prefix="/agent", tags=["actions"])
 class ActionApprovalActionBody(BaseModel):
     """Caller payload for approving or rejecting an action proposal."""
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     expected_payload_hash: str = Field(..., min_length=64, max_length=64)
     rejection_reason: str | None = Field(default=None, max_length=1000)

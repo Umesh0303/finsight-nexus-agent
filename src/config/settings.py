@@ -40,6 +40,14 @@ class Settings(BaseSettings):
     )
     cors_allow_credentials: bool = True
 
+    # --- Rate Limiting (In-Memory Single-Worker) ---
+    rate_limit_enabled: bool = True
+    rate_limit_window_seconds: int = Field(default=60, ge=1, le=3600)
+    rate_limit_auth_requests: int = Field(default=60, ge=1, le=10000)
+    rate_limit_expensive_requests: int = Field(default=20, ge=1, le=10000)
+    rate_limit_unauthenticated_requests: int = Field(default=30, ge=1, le=10000)
+    rate_limit_trusted_proxies: list[str] = Field(default_factory=list)
+
     # --- Future Phase Integration Placeholders (Phases 2-11) ---
     supabase_url: str = ""
     supabase_anon_key: SecretStr = SecretStr("")

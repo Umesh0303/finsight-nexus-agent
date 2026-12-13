@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from src.agents.nexus.orchestrator import NexusOrchestrator
 from src.api.exceptions import register_exception_handlers
 from src.api.middleware import CorrelationIdMiddleware
+from src.api.rate_limit import RateLimitMiddleware
 from src.api.v1.router import api_v1_router
 from src.audit.service import AuditService
 from src.config.logging import configure_logging, get_logger
@@ -71,6 +72,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "X-Correlation-ID"],
     )
+    app.add_middleware(RateLimitMiddleware, settings=resolved_settings)
     app.add_middleware(CorrelationIdMiddleware)
 
     register_exception_handlers(app)
