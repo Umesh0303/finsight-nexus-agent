@@ -42,7 +42,7 @@ class CustomerDataRequest(BaseModel):
     customer_ids: tuple[UUID, ...] = ()
     requested_fields: tuple[str, ...] = Field(..., min_length=1)
     purpose: str = Field(..., min_length=3, max_length=300)
-    # Optional server-side case/task scope restricting which customers are eligible
+    # Trusted server-resolved case/task scope; never accept this from client input.
     scoped_customer_ids: tuple[UUID, ...] | None = None
 
 

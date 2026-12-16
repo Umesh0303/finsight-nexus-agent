@@ -67,13 +67,22 @@ Agent Tool Call (tool_name, customer_ids, requested_fields, time_window)
    - Check `(agent_id, tool_name)` against an explicit tool allowlist (e.g., only `SHERLOCK` can call `get_fraud_alerts`; only `ATLAS` can call `get_merchant_metrics`).
 5. **Validate Customer Data Access Scope:**
    - `risk_scope`: Permitted to inspect individual customer risk/cashflow indicators tied to alerts or investigations.
-   - `business_scope`: Restricted to aggregated analytics, merchant metrics, or anonymized/masked customer segments—no unrestricted individual PII.
+   - `business_scope`: Restricted to aggregated analytics, merchant metrics, or anonymized/masked customer segments—no individual account balances or transaction histories.
    - `admin_scope`: Full authorized operational visibility.
 6. **Validate Requested Customer Records:** Verify requested `customer_id`(s) are valid, exist within authorized tenant/case boundaries, and do not exceed batch limits (preventing bulk data exfiltration).
 7. **Validate Requested Fields:** Apply per-role and per-agent field projections. Sensitive fields (e.g., full account numbers, SSN/tax IDs, raw contact details) are either excluded or masked (`****1234`) before reaching the LLM context.
 8. **Retrieve Only Permitted Information:** Execute **only** pre-approved parameterized Python repository methods or Supabase RPCs. Preserve **Supabase RLS** by forwarding the authenticated user's scoped JWT/session context to PostgREST/Postgres so database-level policies remain enforced as a second line of defense.
 9. **Deny Unauthorized Requests:** Default-deny policy. Any missing claim, unknown tool, disallowed field, or out-of-scope record raises `PermissionDeniedError`.
 10. **Record Audit Logs:** Write an immutable record to `agent_system.audit_logs` containing: `event_id`, `timestamp`, `request_id`, `user_id`, `dashboard_role`, `agent_id`, `tool_name`, `data_scope`, `record_count`, `fields_projected`, `decision` (`ALLOW` | `DENY`), and `denial_reason` (if denied).
+
+**Current implementation boundary:** Customer IDs supplied by task clients
+are not trusted scope grants. Non-admin customer-scoped requests are denied
+unless the server supplies a resolved customer allowlist, and each requested
+ID must belong to it. The current task API has no case/customer scope resolver,
+so those requests fail closed until that service and database RLS are
+implemented and verified. Business-scope FINN currently has no approved
+aggregate financial provider; individual balance and transaction tools are
+denied.
 
 ---
 

@@ -1,7 +1,7 @@
 # FinSight AI — Agent Responsibility Matrix
 
-**System:** FinSight AI Multi-Agent System  
-**Finalized Agents:** `NEXUS` (Orchestrator), `FINN` (Financial Intelligence), `SHERLOCK` (Fraud Detection & Investigation), `ATLAS` (Business Intelligence & Analytics)  
+**System:** FinSight AI Multi-Agent System
+**Finalized Agents:** `NEXUS` (Orchestrator), `FINN` (Financial Intelligence), `SHERLOCK` (Fraud Detection & Investigation), `ATLAS` (Business Intelligence & Analytics)
 **Constraint:** Exactly 4 agents. No Customer Advisor Agent or additional agents are permitted.
 
 ---
@@ -75,6 +75,11 @@ NEXUS must **not** invoke all three sub-agents by default. Selection follows int
 
 - **Customer financial health / spending / balance query** → `FINN`
 - **Suspicious activity / anomaly / fraud alert investigation** → `SHERLOCK` (+ `FINN` in `risk_scope` if baseline financial context is needed)
-- **Merchant / revenue / segment / KPI / management report** → `ATLAS` (+ `FINN` in `business_scope` if aggregate customer spending patterns are needed)
+- **Merchant / revenue / segment / KPI / management report** → `ATLAS` (+ `FINN` in `business_scope` only when an approved aggregate financial source is available; individual balances and transaction histories are not permitted)
 - **Holistic executive / cross-domain review (Admin only)** → `FINN` + `SHERLOCK` + `ATLAS` in parallel, followed by NEXUS aggregation and conflict check.
 - **Disallowed sub-agent for caller's role** → NEXUS must omit the disallowed agent from the plan and record a policy-scope note if the request asks for restricted data.
+
+Non-admin customer-specific requests also require a server-resolved customer
+allowlist; the current API does not provide that resolver and therefore fails
+such requests closed. The role matrix permits FINN invocation in business
+scope, but an approved aggregate FINN data provider remains pending.

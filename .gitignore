@@ -28,10 +28,22 @@ env/
 
 # Environment & Secrets
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
 *.pem
 *.key
+*.p12
+*.pfx
+*.crt
+*.jwk
+*.jwks
+*credentials*.json
+secrets/
+backups/
+*.dump
+*.bak
+*.sqlite*
+*.db
 
 # Testing & Linters
 .pytest_cache/

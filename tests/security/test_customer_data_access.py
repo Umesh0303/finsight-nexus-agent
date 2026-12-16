@@ -57,6 +57,7 @@ async def test_finn_permitted_data_and_business_scope_masking() -> None:
             customer_ids=(cust_id,),
             requested_fields=("customer_id", "segment"),
             purpose="Cohort spending summary",
+            scoped_customer_ids=(cust_id,),
         ),
     )
     assert len(rows) == 1
@@ -129,10 +130,33 @@ async def test_cross_customer_access_is_denied() -> None:
     assert exc_info.value.error_code == "cross_customer_access_denied"
 
 
+async def test_non_admin_customer_access_requires_resolved_server_scope() -> None:
+    engine = PermissionEngine(audit_service=AuditService())
+    customer_id = uuid4()
+    identity = _make_identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
+    agent_ctx = await engine.authorize_agent(identity=identity, agent=AgentName.SHERLOCK)
+
+    with pytest.raises(AuthorizationError) as exc_info:
+        await engine.authorize_data_request(
+            identity=identity,
+            agent_ctx=agent_ctx,
+            data_request=CustomerDataRequest(
+                tool_name="get_fraud_alerts",
+                operation=ToolOperation.INVESTIGATE,
+                customer_ids=(customer_id,),
+                requested_fields=("alert_id", "severity"),
+                purpose="Unscoped customer lookup",
+            ),
+        )
+
+    assert exc_info.value.error_code == "customer_scope_not_resolved"
+
+
 async def test_unauthorized_field_request_is_denied() -> None:
     engine = PermissionEngine(audit_service=AuditService())
     identity = _make_identity(DashboardRole.BUSINESS_ANALYST, DataScope.BUSINESS_SCOPE)
     agent_ctx = await engine.authorize_agent(identity=identity, agent=AgentName.FINN)
+    customer_id = uuid4()
 
     with pytest.raises(AuthorizationError) as exc_info:
         await engine.authorize_data_request(
@@ -141,9 +165,10 @@ async def test_unauthorized_field_request_is_denied() -> None:
             data_request=CustomerDataRequest(
                 tool_name="get_customer_financial_profile",
                 operation=ToolOperation.READ,
-                customer_ids=(uuid4(),),
+                customer_ids=(customer_id,),
                 requested_fields=("customer_id", "risk_tier"),
                 purpose="Attempt to read restricted risk field",
+                scoped_customer_ids=(customer_id,),
             ),
         )
     assert exc_info.value.error_code == "unauthorized_fields_requested"

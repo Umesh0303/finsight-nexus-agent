@@ -94,9 +94,6 @@ DEFAULT_TOOL_POLICIES: dict[str, ToolPolicy] = {
                     {"account_id", "customer_id", "account_type", "balance", "currency", "status"}
                 ),
             ),
-            DataScope.BUSINESS_SCOPE: FieldPolicy(
-                allowed_fields=frozenset({"account_type", "balance", "currency"}),
-            ),
         },
     ),
     "get_transaction_history": ToolPolicy(
@@ -134,11 +131,6 @@ DEFAULT_TOOL_POLICIES: dict[str, ToolPolicy] = {
                         "timestamp",
                         "status",
                     }
-                ),
-            ),
-            DataScope.BUSINESS_SCOPE: FieldPolicy(
-                allowed_fields=frozenset(
-                    {"merchant_id", "amount", "currency", "category", "timestamp"}
                 ),
             ),
         },

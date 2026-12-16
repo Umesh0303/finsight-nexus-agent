@@ -7,7 +7,7 @@ from uuid import UUID
 from src.api.exceptions import AuthorizationError
 from src.audit.models import AuditEventType
 from src.audit.service import AuditService
-from src.identity.models import DataScope, IdentityContext
+from src.identity.models import DashboardRole, DataScope, IdentityContext
 from src.permissions.models import (
     AgentExecutionContext,
     CustomerDataRequest,
@@ -184,6 +184,20 @@ class PermissionEngine:
                 customer_ref=customer_ref,
                 event_type=AuditEventType.INVALID_CUSTOMER_SCOPE,
                 reason_code="customer_batch_limit_exceeded",
+            )
+
+        if (
+            data_request.customer_ids
+            and data_request.scoped_customer_ids is None
+            and identity.role != DashboardRole.ADMIN
+        ):
+            await self._deny(
+                identity=identity,
+                agent_ctx=agent_ctx,
+                data_request=data_request,
+                customer_ref=customer_ref,
+                event_type=AuditEventType.INVALID_CUSTOMER_SCOPE,
+                reason_code="customer_scope_not_resolved",
             )
 
         if data_request.scoped_customer_ids is not None:

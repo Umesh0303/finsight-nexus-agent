@@ -83,8 +83,8 @@ def _validate_metadata_node(value: Any, *, depth: int, counter: list[int]) -> No
 class AgentTaskCreateRequest(BaseModel):
     """Request payload for submitting an asynchronous task to NEXUS.
 
-    Note: User identity and dashboard role are NEVER accepted from the request body;
-    they will be resolved server-side from the verified Supabase JWT in Phase 2.
+    User identity and dashboard role are NEVER accepted from the request body;
+    they are resolved server-side from the verified Supabase JWT.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -97,7 +97,10 @@ class AgentTaskCreateRequest(BaseModel):
     )
     customer_id: UUID | None = Field(
         default=None,
-        description="Optional target customer UUID (validated server-side against role scope).",
+        description=(
+            "Optional target customer UUID; non-admin execution requires a trusted "
+            "server-resolved customer scope."
+        ),
     )
     idempotency_key: str | None = Field(
         default=None,

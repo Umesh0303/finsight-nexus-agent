@@ -11,6 +11,8 @@ from pydantic import BaseModel, Field
 
 from src.agents.nexus.schemas import AggregatedTaskResult, ExecutionPlan
 from src.api.exceptions import AppError
+from src.identity.models import ROLE_TO_SCOPE, DashboardRole, DataScope
+from src.permissions.policies import ROLE_AGENT_SCOPE_MATRIX
 from src.schemas.tasks import AgentName, TaskStatus
 
 
@@ -46,6 +48,68 @@ class TaskRecord(BaseModel):
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
+def is_task_access_authorized(
+    record: TaskRecord,
+    *,
+    actor_user_id: UUID,
+    is_admin: bool = False,
+    actor_role: str | DashboardRole | None = None,
+    actor_scope: DataScope | str | None = None,
+) -> bool:
+    """Enforce ownership, current role, and current scope authorization on a task record."""
+    if actor_role is not None:
+        try:
+            parsed_role = DashboardRole(str(actor_role))
+        except ValueError:
+            return False
+        if parsed_role in {DashboardRole.CUSTOMER, DashboardRole.UNASSIGNED}:
+            return False
+        expected_scope = ROLE_TO_SCOPE[parsed_role]
+        if actor_scope is not None:
+            try:
+                parsed_scope = DataScope(str(actor_scope))
+            except ValueError:
+                return False
+            if parsed_scope == DataScope.NONE or parsed_scope != expected_scope:
+                return False
+        if parsed_role == DashboardRole.ADMIN:
+            return True
+        if record.owner_user_id != actor_user_id:
+            return False
+        try:
+            task_owner_role = DashboardRole(record.owner_role)
+        except ValueError:
+            return False
+        if task_owner_role != parsed_role or ROLE_TO_SCOPE[task_owner_role] != expected_scope:
+            return False
+        allowed_agents = ROLE_AGENT_SCOPE_MATRIX.get(parsed_role, {})
+        if any(agent not in allowed_agents for agent in record.selected_agents):
+            return False
+        return not (
+            record.plan is not None
+            and any(agent not in allowed_agents for agent in record.plan.selected_agents)
+        )
+
+    if actor_scope is not None:
+        try:
+            parsed_scope = DataScope(str(actor_scope))
+        except ValueError:
+            return False
+        if parsed_scope == DataScope.NONE:
+            return False
+        if is_admin:
+            return parsed_scope == DataScope.ADMIN_SCOPE
+        if record.owner_user_id != actor_user_id:
+            return False
+        try:
+            task_owner_role = DashboardRole(record.owner_role)
+        except ValueError:
+            return False
+        return ROLE_TO_SCOPE[task_owner_role] == parsed_scope
+
+    return record.owner_user_id == actor_user_id or is_admin
+
+
 class TaskRepository(Protocol):
     """Persistence interface for async agent tasks (Postgres in future phases)."""
 
@@ -59,12 +123,25 @@ class TaskRepository(Protocol):
         idempotency_key: str | None = None,
     ) -> tuple[TaskRecord, bool]: ...
 
-    async def get_task(self, task_id: UUID) -> TaskRecord | None: ...
+    async def get_task(
+        self,
+        task_id: UUID,
+        *,
+        actor_user_id: UUID,
+        is_admin: bool = False,
+        actor_role: str | DashboardRole | None = None,
+        actor_scope: DataScope | str | None = None,
+    ) -> TaskRecord | None: ...
 
     async def update_task(
         self,
         task_id: UUID,
         *,
+        actor_user_id: UUID,
+        is_admin: bool = False,
+        actor_role: str | DashboardRole | None = None,
+        actor_scope: DataScope | str | None = None,
+        expected_status: TaskStatus | None = None,
         status: TaskStatus | None = None,
         plan: ExecutionPlan | None = None,
         result: AggregatedTaskResult | None = None,
@@ -96,9 +173,12 @@ class InMemoryTaskRepository:
                 existing_id = self._idempotency_index.get((owner_user_id, idempotency_key))
                 if existing_id is not None and existing_id in self._tasks:
                     existing = self._tasks[existing_id]
-                    if existing.payload_fingerprint != fingerprint:
+                    if (
+                        existing.payload_fingerprint != fingerprint
+                        or existing.owner_role != owner_role
+                    ):
                         raise AppError(
-                            "Idempotency key was already used with a different request payload.",
+                            "Idempotency key was already used with a different request context.",
                             status_code=409,
                             error_code="idempotency_key_conflict",
                         )
@@ -117,14 +197,36 @@ class InMemoryTaskRepository:
                 self._idempotency_index[(owner_user_id, idempotency_key)] = record.task_id
             return record, True
 
-    async def get_task(self, task_id: UUID) -> TaskRecord | None:
+    async def get_task(
+        self,
+        task_id: UUID,
+        *,
+        actor_user_id: UUID,
+        is_admin: bool = False,
+        actor_role: str | DashboardRole | None = None,
+        actor_scope: DataScope | str | None = None,
+    ) -> TaskRecord | None:
         async with self._lock:
-            return self._tasks.get(task_id)
+            record = self._tasks.get(task_id)
+            if record is None or not is_task_access_authorized(
+                record,
+                actor_user_id=actor_user_id,
+                is_admin=is_admin,
+                actor_role=actor_role,
+                actor_scope=actor_scope,
+            ):
+                return None
+            return record
 
     async def update_task(
         self,
         task_id: UUID,
         *,
+        actor_user_id: UUID,
+        is_admin: bool = False,
+        actor_role: str | DashboardRole | None = None,
+        actor_scope: DataScope | str | None = None,
+        expected_status: TaskStatus | None = None,
         status: TaskStatus | None = None,
         plan: ExecutionPlan | None = None,
         result: AggregatedTaskResult | None = None,
@@ -132,7 +234,23 @@ class InMemoryTaskRepository:
     ) -> TaskRecord | None:
         async with self._lock:
             existing = self._tasks.get(task_id)
-            if existing is None:
+            if (
+                existing is None
+                or not is_task_access_authorized(
+                    existing,
+                    actor_user_id=actor_user_id,
+                    is_admin=is_admin,
+                    actor_role=actor_role,
+                    actor_scope=actor_scope,
+                )
+                or (expected_status is not None and existing.status != expected_status)
+            ):
+                return None
+            if status == TaskStatus.CANCELLED and existing.status in {
+                TaskStatus.COMPLETED,
+                TaskStatus.FAILED,
+                TaskStatus.REJECTED,
+            }:
                 return None
             updates: dict[str, object] = {"updated_at": datetime.now(UTC)}
             if status is not None:

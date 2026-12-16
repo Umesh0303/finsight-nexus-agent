@@ -29,6 +29,7 @@ class _FakeProfileStore:
 
 def _make_service(profiles: dict[UUID, UserProfileRecord]) -> tuple[IdentityService, Settings]:
     settings = Settings(
+        _env_file=None,
         supabase_url="https://example.supabase.co",
         supabase_jwt_secret=SecretStr(TEST_SECRET),
         supabase_jwt_issuer=TEST_ISSUER,
@@ -113,3 +114,24 @@ async def test_unauthorized_profiles_are_denied(
     with pytest.raises(AuthorizationError) as exc_info:
         await service.resolve_identity(token=_mint_token(uid), request_id="req-2")
     assert exc_info.value.error_code == expected_code
+
+
+async def test_profile_returned_for_a_different_identity_is_denied() -> None:
+    requested_user_id = uuid4()
+    other_user_id = uuid4()
+    service, _ = _make_service(
+        {
+            requested_user_id: UserProfileRecord(
+                user_id=other_user_id,
+                role="risk_analyst",
+                account_status="active",
+            )
+        }
+    )
+
+    with pytest.raises(AuthorizationError) as exc_info:
+        await service.resolve_identity(
+            token=_mint_token(requested_user_id),
+            request_id="req-profile-mismatch",
+        )
+    assert exc_info.value.error_code == "profile_identity_mismatch"

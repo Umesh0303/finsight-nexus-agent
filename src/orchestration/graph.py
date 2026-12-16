@@ -97,7 +97,12 @@ def build_nexus_graph(
         all_failed = bool(state.get("agent_responses")) and all(
             r.execution_status != "success" for r in state.get("agent_responses", [])
         )
-        final_status = TaskStatus.FAILED if all_failed else TaskStatus.COMPLETED
+        if state["plan"].denied_agents and not state["plan"].selected_agents:
+            final_status = TaskStatus.REJECTED
+        elif all_failed:
+            final_status = TaskStatus.FAILED
+        else:
+            final_status = TaskStatus.COMPLETED
         return {
             "aggregated_result": aggregated,
             "status": final_status,

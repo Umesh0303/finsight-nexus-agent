@@ -14,6 +14,8 @@ from src.agents.nexus.orchestrator import NexusOrchestrator
 from src.agents.nexus.schemas import AggregatedTaskResult
 from src.api.dependencies import (
     get_audit_service,
+    get_bearer_token,
+    get_identity_service,
     get_nexus_orchestrator,
     get_task_repository,
     require_dashboard_roles,
@@ -22,8 +24,9 @@ from src.api.exceptions import AppError, ResourceNotFoundError
 from src.audit.models import AuditEventType
 from src.audit.service import AuditService
 from src.config.logging import get_logger
-from src.identity.models import DashboardRole, IdentityContext
-from src.memory.task_store import InMemoryTaskRepository, TaskRecord
+from src.identity.models import DashboardRole, DataScope, IdentityContext
+from src.identity.resolver import IdentityService
+from src.memory.task_store import TaskRecord, TaskRepository, is_task_access_authorized
 from src.schemas.tasks import (
     AgentTaskCreateRequest,
     AgentTaskStatusResponse,
@@ -53,31 +56,119 @@ async def _execute_task_in_background(
     identity: IdentityContext,
     query: str,
     customer_id: UUID | None,
+    token: str,
+    identity_service: IdentityService,
     orchestrator: NexusOrchestrator,
-    task_repo: InMemoryTaskRepository,
+    task_repo: TaskRepository,
     audit_service: AuditService,
     active_tasks: dict[UUID, asyncio.Task[None]],
 ) -> None:
     """Run NEXUS orchestration asynchronously and persist state transitions."""
-    current = await task_repo.get_task(task_id)
-    if current is not None and current.status == TaskStatus.CANCELLED:
-        return
-
-    await task_repo.update_task(task_id, status=TaskStatus.RUNNING)
     try:
+        current = await task_repo.get_task(
+            task_id,
+            actor_user_id=identity.user_id,
+            is_admin=identity.role == DashboardRole.ADMIN,
+            actor_role=identity.role,
+            actor_scope=identity.authorized_scope,
+        )
+        if current is None:
+            logger.warning("background_task_owner_check_failed", task_id=str(task_id))
+            return
+        if current.status == TaskStatus.CANCELLED:
+            return
+
+        try:
+            fresh_identity = await identity_service.resolve_identity(
+                token=token,
+                request_id=identity.request_id,
+            )
+            if (
+                fresh_identity.user_id != identity.user_id
+                or fresh_identity.role != identity.role
+                or fresh_identity.account_status != identity.account_status
+                or fresh_identity.authorized_scope != identity.authorized_scope
+                or fresh_identity.account_status.strip().lower() != "active"
+                or fresh_identity.role in {DashboardRole.CUSTOMER, DashboardRole.UNASSIGNED}
+                or fresh_identity.authorized_scope == DataScope.NONE
+            ):
+                raise AppError(
+                    "Task owner authorization changed before execution.",
+                    status_code=403,
+                    error_code="task_identity_changed",
+                )
+        except AppError as exc:
+            updated = await task_repo.update_task(
+                task_id,
+                actor_user_id=identity.user_id,
+                is_admin=identity.role == DashboardRole.ADMIN,
+                actor_role=identity.role,
+                actor_scope=identity.authorized_scope,
+                expected_status=TaskStatus.QUEUED,
+                status=TaskStatus.REJECTED,
+                error="Task owner authorization could not be revalidated.",
+            )
+            if updated is None:
+                logger.error("background_task_revalidation_update_failed", task_id=str(task_id))
+                return
+            await audit_service.record(
+                request_id=identity.request_id,
+                event_type=AuditEventType.TASK_FAILED,
+                access_decision="DENY",
+                reason_code="task_authorization_revalidation_failed",
+                user_id=identity.user_id,
+                canonical_role=identity.role.value,
+                metadata={"task_id": str(task_id), "revalidation_error": exc.error_code},
+            )
+            return
+
+        running_record = await task_repo.update_task(
+            task_id,
+            actor_user_id=fresh_identity.user_id,
+            is_admin=fresh_identity.role == DashboardRole.ADMIN,
+            actor_role=fresh_identity.role,
+            actor_scope=fresh_identity.authorized_scope,
+            expected_status=TaskStatus.QUEUED,
+            status=TaskStatus.RUNNING,
+        )
+        if running_record is None:
+            logger.info("background_task_not_claimed", task_id=str(task_id))
+            return
         final_status, plan, result, error = await orchestrator.run_task(
             task_id=task_id,
-            identity=identity,
+            identity=fresh_identity,
             query=query,
             customer_id=customer_id,
         )
-        await task_repo.update_task(
+        final_record = await task_repo.update_task(
             task_id,
+            actor_user_id=fresh_identity.user_id,
+            is_admin=fresh_identity.role == DashboardRole.ADMIN,
+            actor_role=fresh_identity.role,
+            actor_scope=fresh_identity.authorized_scope,
+            expected_status=TaskStatus.RUNNING,
             status=final_status,
             plan=plan,
             result=result,
             error=error,
         )
+        if final_record is None:
+            current_record = await task_repo.get_task(
+                task_id,
+                actor_user_id=fresh_identity.user_id,
+                is_admin=fresh_identity.role == DashboardRole.ADMIN,
+                actor_role=fresh_identity.role,
+                actor_scope=fresh_identity.authorized_scope,
+            )
+            if current_record is None or current_record.status != TaskStatus.CANCELLED:
+                logger.warning(
+                    "background_task_final_update_lost",
+                    task_id=str(task_id),
+                    current_status=(
+                        current_record.status.value if current_record is not None else "missing"
+                    ),
+                )
+            return
         event_type = (
             AuditEventType.TASK_COMPLETED
             if final_status == TaskStatus.COMPLETED
@@ -95,6 +186,10 @@ async def _execute_task_in_background(
     except asyncio.CancelledError:
         await task_repo.update_task(
             task_id,
+            actor_user_id=identity.user_id,
+            is_admin=identity.role == DashboardRole.ADMIN,
+            actor_role=identity.role,
+            actor_scope=identity.authorized_scope,
             status=TaskStatus.CANCELLED,
             error="Task was cancelled.",
         )
@@ -111,6 +206,10 @@ async def _execute_task_in_background(
         logger.exception("nexus_background_task_failed", task_id=str(task_id))
         await task_repo.update_task(
             task_id,
+            actor_user_id=identity.user_id,
+            is_admin=identity.role == DashboardRole.ADMIN,
+            actor_role=identity.role,
+            actor_scope=identity.authorized_scope,
             status=TaskStatus.FAILED,
             error=f"Task execution failed: {type(exc).__name__}",
         )
@@ -128,10 +227,18 @@ async def _execute_task_in_background(
 
 
 def _ensure_task_access(record: TaskRecord | None, identity: IdentityContext) -> TaskRecord:
-    """Enforce owner/admin visibility without leaking other users' task existence."""
-    if record is None:
-        raise ResourceNotFoundError("Agent task was not found.", error_code="task_not_found")
-    if identity.role != DashboardRole.ADMIN and record.owner_user_id != identity.user_id:
+    """Enforce owner/role/scope visibility without leaking other users' task existence."""
+    if (
+        record is None
+        or identity.account_status.strip().lower() != "active"
+        or not is_task_access_authorized(
+            record,
+            actor_user_id=identity.user_id,
+            is_admin=identity.role == DashboardRole.ADMIN,
+            actor_role=identity.role,
+            actor_scope=identity.authorized_scope,
+        )
+    ):
         raise ResourceNotFoundError("Agent task was not found.", error_code="task_not_found")
     return record
 
@@ -159,7 +266,9 @@ async def submit_agent_task(
     request: Request,
     payload: AgentTaskCreateRequest,
     identity: AuthorizedAgentUserDep,
-    task_repo: Annotated[InMemoryTaskRepository, Depends(get_task_repository)],
+    token: Annotated[str, Depends(get_bearer_token)],
+    identity_service: Annotated[IdentityService, Depends(get_identity_service)],
+    task_repo: Annotated[TaskRepository, Depends(get_task_repository)],
     orchestrator: Annotated[NexusOrchestrator, Depends(get_nexus_orchestrator)],
     audit_service: Annotated[AuditService, Depends(get_audit_service)],
 ) -> AgentTaskSubmissionResponse:
@@ -195,6 +304,8 @@ async def submit_agent_task(
                 identity=identity,
                 query=payload.query,
                 customer_id=payload.customer_id,
+                token=token,
+                identity_service=identity_service,
                 orchestrator=orchestrator,
                 task_repo=task_repo,
                 audit_service=audit_service,
@@ -222,10 +333,19 @@ async def submit_agent_task(
 async def get_agent_task_status(
     task_id: UUID,
     identity: AuthorizedAgentUserDep,
-    task_repo: Annotated[InMemoryTaskRepository, Depends(get_task_repository)],
+    task_repo: Annotated[TaskRepository, Depends(get_task_repository)],
 ) -> AgentTaskStatusResponse:
     """Return task lifecycle status and metadata."""
-    record = _ensure_task_access(await task_repo.get_task(task_id), identity)
+    record = _ensure_task_access(
+        await task_repo.get_task(
+            task_id,
+            actor_user_id=identity.user_id,
+            is_admin=identity.role == DashboardRole.ADMIN,
+            actor_role=identity.role,
+            actor_scope=identity.authorized_scope,
+        ),
+        identity,
+    )
     return _to_status_response(record)
 
 
@@ -238,11 +358,20 @@ async def cancel_agent_task(
     request: Request,
     task_id: UUID,
     identity: AuthorizedAgentUserDep,
-    task_repo: Annotated[InMemoryTaskRepository, Depends(get_task_repository)],
+    task_repo: Annotated[TaskRepository, Depends(get_task_repository)],
     audit_service: Annotated[AuditService, Depends(get_audit_service)],
 ) -> AgentTaskStatusResponse:
     """Cancel an owned (or admin-authorized) task idempotently."""
-    record = _ensure_task_access(await task_repo.get_task(task_id), identity)
+    record = _ensure_task_access(
+        await task_repo.get_task(
+            task_id,
+            actor_user_id=identity.user_id,
+            is_admin=identity.role == DashboardRole.ADMIN,
+            actor_role=identity.role,
+            actor_scope=identity.authorized_scope,
+        ),
+        identity,
+    )
 
     if record.status in {TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.REJECTED}:
         raise AppError(
@@ -262,6 +391,10 @@ async def cancel_agent_task(
 
     updated = await task_repo.update_task(
         task_id,
+        actor_user_id=identity.user_id,
+        is_admin=identity.role == DashboardRole.ADMIN,
+        actor_role=identity.role,
+        actor_scope=identity.authorized_scope,
         status=TaskStatus.CANCELLED,
         error="Task was cancelled.",
     )
@@ -287,10 +420,19 @@ async def cancel_agent_task(
 async def get_agent_task_result(
     task_id: UUID,
     identity: AuthorizedAgentUserDep,
-    task_repo: Annotated[InMemoryTaskRepository, Depends(get_task_repository)],
+    task_repo: Annotated[TaskRepository, Depends(get_task_repository)],
 ) -> AggregatedTaskResult:
     """Return the validated AggregatedTaskResult once task execution completes."""
-    record = _ensure_task_access(await task_repo.get_task(task_id), identity)
+    record = _ensure_task_access(
+        await task_repo.get_task(
+            task_id,
+            actor_user_id=identity.user_id,
+            is_admin=identity.role == DashboardRole.ADMIN,
+            actor_role=identity.role,
+            actor_scope=identity.authorized_scope,
+        ),
+        identity,
+    )
     if record.status in {
         TaskStatus.PENDING,
         TaskStatus.QUEUED,

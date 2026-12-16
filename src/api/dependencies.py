@@ -9,23 +9,31 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from src.agents.nexus.orchestrator import NexusOrchestrator
 from src.api.exceptions import AuthenticationError, AuthorizationError
 from src.approvals.engine import HumanInTheLoopApprovalEngine
-from src.approvals.repository import InMemoryApprovalRepository
+from src.approvals.repository import ApprovalRepository, InMemoryApprovalRepository
 from src.approvals.risk_policy_evaluator import DeterministicRiskPolicyEvaluator
 from src.audit.models import AuditEventType
 from src.audit.service import AuditService
 from src.config.settings import Settings, get_settings
+from src.data_access.db import PostgresDatabase
+from src.data_access.postgres_repos import (
+    PostgresApprovalRepository,
+    PostgresExecutionRepository,
+    PostgresTaskRepository,
+    PostgresVerificationRepository,
+)
 from src.data_access.supabase_repo import SupabasePostgRESTRepository, SupabaseProfileStore
 from src.execution.adapters import AllowlistedAdapterRegistry
 from src.execution.engine import ControlledActionExecutionEngine
-from src.execution.repository import InMemoryExecutionRepository
+from src.execution.repository import ExecutionRepository, InMemoryExecutionRepository
 from src.execution.verifier import (
     DeterministicVerificationEngine,
     InMemoryVerificationRepository,
+    VerificationRepository,
 )
 from src.identity.jwt_verifier import SupabaseJWTVerifier
 from src.identity.models import DashboardRole, IdentityContext
 from src.identity.resolver import IdentityService
-from src.memory.task_store import InMemoryTaskRepository
+from src.memory.task_store import InMemoryTaskRepository, TaskRepository
 from src.permissions.controller import PermissionEngine
 from src.permissions.models import AgentExecutionContext, CustomerDataRequest, PermissionDecision
 from src.schemas.tasks import AgentName
@@ -56,14 +64,17 @@ def get_permission_engine(
     return engine
 
 
-def get_task_repository(request: Request) -> InMemoryTaskRepository:
-    """Return application-scoped development task repository."""
+def get_task_repository(request: Request) -> TaskRepository:
+    """Return application-scoped task repository (memory or postgres)."""
     repo = getattr(request.app.state, "task_repository", None)
-    if isinstance(repo, InMemoryTaskRepository):
-        return repo
-    repo = InMemoryTaskRepository()
-    request.app.state.task_repository = repo
-    return repo
+    if repo is not None:
+        return repo  # type: ignore[no-any-return]
+    db: PostgresDatabase | None = getattr(request.app.state, "postgres_db", None)
+    resolved: TaskRepository = (
+        PostgresTaskRepository(db) if db is not None else InMemoryTaskRepository()
+    )
+    request.app.state.task_repository = resolved
+    return resolved
 
 
 def get_nexus_orchestrator(
@@ -79,39 +90,50 @@ def get_nexus_orchestrator(
     return orch
 
 
-def get_approval_repository(request: Request) -> InMemoryApprovalRepository:
-    """Return application-scoped Phase 8 approval repository."""
+def get_approval_repository(request: Request) -> ApprovalRepository:
+    """Return application-scoped Phase 8/10 approval repository."""
     repo = getattr(request.app.state, "approval_repository", None)
-    if isinstance(repo, InMemoryApprovalRepository):
-        return repo
-    repo = InMemoryApprovalRepository()
-    request.app.state.approval_repository = repo
-    return repo
+    if repo is not None:
+        return repo  # type: ignore[no-any-return]
+    db: PostgresDatabase | None = getattr(request.app.state, "postgres_db", None)
+    resolved: ApprovalRepository = (
+        PostgresApprovalRepository(db) if db is not None else InMemoryApprovalRepository()
+    )
+    request.app.state.approval_repository = resolved
+    return resolved
 
 
-def get_execution_repository(request: Request) -> InMemoryExecutionRepository:
-    """Return application-scoped Phase 8 execution repository."""
+def get_execution_repository(request: Request) -> ExecutionRepository:
+    """Return application-scoped Phase 8/10 execution repository."""
     repo = getattr(request.app.state, "execution_repository", None)
-    if isinstance(repo, InMemoryExecutionRepository):
-        return repo
-    repo = InMemoryExecutionRepository()
-    request.app.state.execution_repository = repo
-    return repo
+    if repo is not None:
+        return repo  # type: ignore[no-any-return]
+    db: PostgresDatabase | None = getattr(request.app.state, "postgres_db", None)
+    resolved: ExecutionRepository = (
+        PostgresExecutionRepository(db) if db is not None else InMemoryExecutionRepository()
+    )
+    request.app.state.execution_repository = resolved
+    return resolved
 
 
-def get_verification_repository(request: Request) -> InMemoryVerificationRepository:
-    """Return application-scoped Phase 8 verification repository."""
+def get_verification_repository(request: Request) -> VerificationRepository:
+    """Return application-scoped Phase 8/10 verification repository."""
     repo = getattr(request.app.state, "verification_repository", None)
-    if isinstance(repo, InMemoryVerificationRepository):
-        return repo
-    repo = InMemoryVerificationRepository()
-    request.app.state.verification_repository = repo
-    return repo
+    if repo is not None:
+        return repo  # type: ignore[no-any-return]
+    db: PostgresDatabase | None = getattr(request.app.state, "postgres_db", None)
+    resolved: VerificationRepository = (
+        PostgresVerificationRepository(db)
+        if db is not None
+        else InMemoryVerificationRepository()
+    )
+    request.app.state.verification_repository = resolved
+    return resolved
 
 
 def get_approval_engine(
     request: Request,
-    approval_repo: Annotated[InMemoryApprovalRepository, Depends(get_approval_repository)],
+    approval_repo: Annotated[ApprovalRepository, Depends(get_approval_repository)],
     permission_engine: Annotated[PermissionEngine, Depends(get_permission_engine)],
     audit_service: Annotated[AuditService, Depends(get_audit_service)],
 ) -> HumanInTheLoopApprovalEngine:
@@ -131,10 +153,10 @@ def get_approval_engine(
 
 def get_execution_engine(
     request: Request,
-    approval_repo: Annotated[InMemoryApprovalRepository, Depends(get_approval_repository)],
-    execution_repo: Annotated[InMemoryExecutionRepository, Depends(get_execution_repository)],
+    approval_repo: Annotated[ApprovalRepository, Depends(get_approval_repository)],
+    execution_repo: Annotated[ExecutionRepository, Depends(get_execution_repository)],
     verification_repo: Annotated[
-        InMemoryVerificationRepository, Depends(get_verification_repository)
+        VerificationRepository, Depends(get_verification_repository)
     ],
     permission_engine: Annotated[PermissionEngine, Depends(get_permission_engine)],
     audit_service: Annotated[AuditService, Depends(get_audit_service)],

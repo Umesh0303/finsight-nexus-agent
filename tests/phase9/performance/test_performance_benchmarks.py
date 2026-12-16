@@ -106,7 +106,13 @@ def _proposal(identity: IdentityContext, idx: int) -> ActionProposal:
 class TestPerformanceBenchmarks:
     @pytest.mark.asyncio
     async def test_api_health_and_readiness_latency_and_throughput(self) -> None:
-        app = create_app(settings=Settings(environment="development", log_level="WARNING"))
+        app = create_app(
+            settings=Settings(
+                _env_file=None,
+                environment="development",
+                log_level="WARNING",
+            )
+        )
         latencies_ms: list[float] = []
         errors = 0
         total = 100

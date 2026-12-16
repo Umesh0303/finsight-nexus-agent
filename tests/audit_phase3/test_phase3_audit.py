@@ -51,6 +51,7 @@ def _mint(user_id: UUID) -> str:
 
 def _setup_app() -> tuple[Any, UUID, UUID, UUID]:
     settings = Settings(
+        _env_file=None,
         supabase_url="https://example.supabase.co",
         supabase_jwt_secret=SecretStr(TEST_SECRET),
         supabase_jwt_issuer=TEST_ISSUER,

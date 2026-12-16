@@ -157,6 +157,71 @@ class TestHumanInTheLoopApprovalEngine:
         ]
 
     @pytest.mark.asyncio
+    async def test_approval_visibility_requires_requester_decider_or_eligible_pending_reviewer(
+        self,
+    ) -> None:
+        requester = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
+        reviewer = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
+        unrelated_peer = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
+        business_analyst = _identity(
+            DashboardRole.BUSINESS_ANALYST,
+            DataScope.BUSINESS_SCOPE,
+        )
+        proposal = _proposal(identity=requester, idem_key="idem-step5-visibility")
+        await self.engine.create_approval_request(
+            proposal=proposal,
+            identity=requester,
+            now=_NOW,
+        )
+
+        assert (
+            await self.engine.get_approval(
+                action_id=proposal.action_id,
+                caller_identity=reviewer,
+            )
+        )[0] == proposal
+        assert await self.engine.list_approvals_for_task(
+            task_id=proposal.task_id,
+            caller_identity=requester,
+        )
+
+        with pytest.raises(ApprovalEngineError) as exc_info:
+            await self.engine.get_approval(
+                action_id=proposal.action_id,
+                caller_identity=business_analyst,
+            )
+        assert exc_info.value.reason_code == "cross_scope_access_denied"
+
+        approved = await self.engine.submit_decision(
+            decision=ApprovalDecision(
+                action_id=proposal.action_id,
+                decision=ApprovalStatus.APPROVED,
+                approver_user_id=reviewer.user_id,
+                expected_payload_hash=proposal.payload_hash,
+                decided_at=_NOW + timedelta(minutes=1),
+                correlation_id=proposal.correlation_id,
+            ),
+            approver_identity=reviewer,
+        )
+        assert approved.approver_user_id == reviewer.user_id
+
+        for caller in (requester, reviewer):
+            await self.engine.get_approval(
+                action_id=proposal.action_id,
+                caller_identity=caller,
+            )
+        with pytest.raises(ApprovalEngineError) as exc_info:
+            await self.engine.get_approval(
+                action_id=proposal.action_id,
+                caller_identity=unrelated_peer,
+            )
+        assert exc_info.value.reason_code == "cross_scope_access_denied"
+        assert await self.engine.list_approvals_for_task(
+            task_id=proposal.task_id,
+            caller_identity=unrelated_peer,
+        ) == []
+
+    @pytest.mark.asyncio
     async def test_self_approval_and_unauthorized_approver_rejected(self) -> None:
         requester = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
         prop = _proposal(identity=requester)

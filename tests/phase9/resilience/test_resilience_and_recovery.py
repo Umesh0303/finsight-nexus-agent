@@ -25,6 +25,7 @@ from src.schemas.tasks import AgentName, TaskStatus
 
 def _resilience_settings() -> Settings:
     return Settings(
+        _env_file=None,
         environment="development",
         debug=False,
         supabase_url="https://synthetic-resilience.supabase.co",
@@ -47,6 +48,101 @@ def _identity() -> IdentityContext:
 
 
 class TestSupabaseResilience:
+    @pytest.mark.asyncio
+    async def test_profile_store_validates_all_returned_profile_fields(self) -> None:
+        user_id = uuid4()
+        other_id = uuid4()
+        invalid_rows = [
+            ([{"id": str(user_id), "role": "risk_analyst"}], "invalid_profile_record"),
+            (
+                [
+                    {
+                        "id": str(other_id),
+                        "role": "risk_analyst",
+                        "account_status": "active",
+                    }
+                ],
+                "profile_identity_mismatch",
+            ),
+            (
+                [
+                    {
+                        "id": str(user_id),
+                        "role": "superuser",
+                        "account_status": "active",
+                    }
+                ],
+                "invalid_profile_record",
+            ),
+            (
+                [
+                    {
+                        "id": str(user_id),
+                        "role": "risk_analyst",
+                        "account_status": "active",
+                        "email": "unexpected-field",
+                    }
+                ],
+                "invalid_profile_record",
+            ),
+            (
+                [
+                    {
+                        "id": str(user_id),
+                        "role": "risk_analyst",
+                        "account_status": "active",
+                    },
+                    {
+                        "id": str(user_id),
+                        "role": "risk_analyst",
+                        "account_status": "active",
+                    },
+                ],
+                "invalid_profile_record",
+            ),
+        ]
+
+        for rows, expected_error in invalid_rows:
+            async with httpx.AsyncClient(
+                transport=httpx.MockTransport(
+                    lambda request, body=rows: httpx.Response(200, json=body)
+                )
+            ) as client:
+                repository = SupabasePostgRESTRepository(
+                    settings=_resilience_settings(),
+                    http_client=client,
+                )
+                store = SupabaseProfileStore(repository=repository)
+                with pytest.raises(AppError) as exc_info:
+                    await store.get_user_profile(user_id=user_id, user_jwt="synthetic-jwt")
+            assert exc_info.value.error_code == expected_error
+
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(
+                    200,
+                    json=[
+                        {
+                            "id": str(user_id),
+                            "role": "RISK_ANALYST",
+                            "account_status": "active",
+                        }
+                    ],
+                )
+            )
+        ) as client:
+            repository = SupabasePostgRESTRepository(
+                settings=_resilience_settings(),
+                http_client=client,
+            )
+            profile = await SupabaseProfileStore(repository=repository).get_user_profile(
+                user_id=user_id,
+                user_jwt="synthetic-jwt",
+            )
+        assert profile is not None
+        assert profile.user_id == user_id
+        assert profile.role == "risk_analyst"
+
     @pytest.mark.asyncio
     @pytest.mark.parametrize("status_code", [401, 403, 429, 500, 503])
     async def test_supabase_http_error_statuses_fail_closed_without_secret_leak(
@@ -108,6 +204,8 @@ class TestSupabaseResilience:
                     select_fields=("id",),
                     filters={"customer_id": "eq.cust-1"},
                 )
+            assert isinstance(exc_info.value, AppError)
+            assert exc_info.value.error_code == "invalid_data_response"
             assert "sb-anon-resilience-secret" not in str(exc_info.value)
 
         def _unexpected_schema(request: httpx.Request) -> httpx.Response:
@@ -115,13 +213,37 @@ class TestSupabaseResilience:
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(_unexpected_schema)) as client:
             repo = SupabasePostgRESTRepository(settings=settings, http_client=client)
-            rows = await repo.fetch_scoped(
-                user_jwt="raw-jwt",
-                resource="transactions",
-                select_fields=("id",),
-                filters={"customer_id": "eq.cust-1"},
+            with pytest.raises(AppError) as exc_info:
+                await repo.fetch_scoped(
+                    user_jwt="raw-jwt",
+                    resource="transactions",
+                    select_fields=("id",),
+                    filters={"customer_id": "eq.cust-1"},
+                )
+            assert exc_info.value.error_code == "invalid_data_response"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("reserved_filter", ["select", "limit"])
+    async def test_supabase_rejects_reserved_filter_names(
+        self, reserved_filter: str
+    ) -> None:
+        settings = _resilience_settings()
+
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(200, json=[{"id": "row"}])
             )
-            assert rows == []
+        ) as client:
+            repo = SupabasePostgRESTRepository(settings=settings, http_client=client)
+            with pytest.raises(AppError) as exc_info:
+                await repo.fetch_scoped(
+                    user_jwt="raw-jwt",
+                    resource="transactions",
+                    select_fields=("id",),
+                    filters={reserved_filter: "unexpected"},
+                )
+
+        assert exc_info.value.error_code == "invalid_filter_name"
 
 
 class TestGeminiAndRAGFaultInjection:

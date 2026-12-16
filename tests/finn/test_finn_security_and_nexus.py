@@ -61,28 +61,24 @@ async def test_finn_enforces_cross_customer_and_role_isolation() -> None:
         )
 
 
-async def test_finn_business_analyst_scope_excludes_customer_pii() -> None:
+async def test_finn_business_scope_cannot_fetch_individual_financial_records() -> None:
     engine = PermissionEngine(audit_service=AuditService())
     provider = GatewayFinancialDataProvider(permission_engine=engine)
     biz_id = _identity(DashboardRole.BUSINESS_ANALYST, DataScope.BUSINESS_SCOPE)
     agent_ctx = await engine.authorize_agent(identity=biz_id, agent=AgentName.FINN)
 
     cust_id = uuid4()
-    accounts = await provider.fetch_accounts(
-        identity=biz_id, agent_ctx=agent_ctx, customer_ids=(cust_id,)
-    )
-    txs = await provider.fetch_transactions(
-        identity=biz_id, agent_ctx=agent_ctx, customer_ids=(cust_id,)
-    )
-    assert len(accounts) == 2
-    assert "customer_id" not in accounts[0]
-    assert "account_id" not in accounts[0]
-    assert len(txs) == 4
-    assert "customer_id" not in txs[0]
-    assert "transaction_id" not in txs[0]
+    with pytest.raises(AuthorizationError) as exc_info:
+        await provider.fetch_accounts(
+            identity=biz_id,
+            agent_ctx=agent_ctx,
+            customer_ids=(cust_id,),
+            scoped_customer_ids=(cust_id,),
+        )
+    assert exc_info.value.error_code == "scope_not_permitted_for_tool"
 
 
-async def test_nexus_executes_real_finn_with_customer_id_and_preserves_mocks() -> None:
+async def test_nexus_executes_default_synthetic_finn_with_customer_id() -> None:
     engine = PermissionEngine(audit_service=AuditService())
     orch = NexusOrchestrator(permission_engine=engine)
     cust_id = uuid4()

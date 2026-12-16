@@ -120,6 +120,7 @@ async def test_role_agent_permission_matrix(
 
 async def test_fastapi_endpoints_enforce_role_matrix() -> None:
     settings = Settings(
+        _env_file=None,
         supabase_url="https://example.supabase.co",
         supabase_jwt_secret=SecretStr(TEST_SECRET),
         supabase_jwt_issuer=TEST_ISSUER,

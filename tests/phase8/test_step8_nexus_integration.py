@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -18,6 +18,7 @@ from src.api.dependencies import (
     get_execution_engine,
     get_execution_repository,
     get_identity_context,
+    get_task_repository,
 )
 from src.api.exceptions import AuthorizationError
 from src.approvals.catalog import ActionType, ExecutionMode
@@ -26,6 +27,7 @@ from src.approvals.repository import InMemoryApprovalRepository
 from src.approvals.risk_policy_evaluator import DeterministicRiskPolicyEvaluator
 from src.approvals.schemas import ApprovalStatus
 from src.audit.service import AuditService, InMemoryAuditRepository
+from src.config.settings import Settings
 from src.execution.adapters import AllowlistedAdapterRegistry
 from src.execution.engine import ControlledActionExecutionEngine, ExecutionEngineError
 from src.execution.repository import InMemoryExecutionRepository
@@ -36,6 +38,7 @@ from src.execution.verifier import (
 )
 from src.identity.models import DashboardRole, DataScope, IdentityContext
 from src.main import create_app
+from src.memory.task_store import TaskRecord
 from src.permissions.controller import PermissionEngine
 from src.schemas.tasks import AgentName, TaskStatus
 
@@ -141,13 +144,35 @@ class TestStep8NexusEndToEndIntegration:
         assert exc_pre.value.reason_code == "approval_required"
 
         # 3. Separate API / Engine approval + separate execution + verification
-        app = create_app()
+        app = create_app(settings=Settings(_env_file=None))
         current_actor = {"identity": approver}
         app.dependency_overrides[get_identity_context] = lambda: current_actor["identity"]
         app.dependency_overrides[get_approval_repository] = lambda: approval_repo
         app.dependency_overrides[get_execution_repository] = lambda: execution_repo
         app.dependency_overrides[get_approval_engine] = lambda: approval_engine
         app.dependency_overrides[get_execution_engine] = lambda: exec_engine
+
+        class _TaskRepo:
+            async def get_task(
+                self,
+                candidate_id: UUID,
+                *,
+                actor_user_id: UUID,
+                is_admin: bool = False,
+                **_: object,
+            ) -> TaskRecord | None:
+                if candidate_id != task_id:
+                    return None
+                if actor_user_id != requester.user_id and not is_admin:
+                    return None
+                return TaskRecord(
+                    task_id=task_id,
+                    owner_user_id=requester.user_id,
+                    owner_role=requester.role.value,
+                    query="Synthetic fraud investigation",
+                )
+
+        app.dependency_overrides[get_task_repository] = lambda: _TaskRepo()
 
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://testserver"
@@ -182,6 +207,14 @@ class TestStep8NexusEndToEndIntegration:
             assert resp_list.status_code == 200
             assert len(resp_list.json()) == 1
             assert resp_list.json()[0]["execution"]["status"] == ExecutionStatus.COMPLETED.value
+
+            # A different same-scope user cannot list the requester's actions.
+            current_actor["identity"] = _identity(
+                DashboardRole.RISK_ANALYST,
+                DataScope.RISK_SCOPE,
+            )
+            resp_peer = await client.get(f"/api/v1/agent/tasks/{task_id}/actions")
+            assert resp_peer.status_code == 404
 
             # Customer role denied
             current_actor["identity"] = _identity(DashboardRole.CUSTOMER, DataScope.NONE)

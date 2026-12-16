@@ -32,8 +32,6 @@ from src.permissions.controller import PermissionEngine
 from src.schemas.tasks import AgentName
 from tests.phase9.security.conftest import InMemoryProfileStore, make_hs256_jwt
 
-_NOW = datetime(2026, 12, 13, 20, 0, 0, tzinfo=UTC)
-
 
 def _setup_authenticated_app(
     sec_settings: Settings,
@@ -73,7 +71,14 @@ def _setup_authenticated_app(
     return app
 
 
-def _proposal_for(user_id: UUID, role: DashboardRole, scope: DataScope) -> ActionProposal:
+def _proposal_for(
+    user_id: UUID,
+    role: DashboardRole,
+    scope: DataScope,
+    *,
+    now: datetime | None = None,
+) -> ActionProposal:
+    created_at = now or datetime.now(UTC)
     params: dict[str, Any] = {
         "case_title": "HTTP security test fraud case",
         "severity": "high",
@@ -108,8 +113,8 @@ def _proposal_for(user_id: UUID, role: DashboardRole, scope: DataScope) -> Actio
         requester_role=role,
         idempotency_key=f"idem-http-{uuid4()}",
         payload_hash=p_hash,
-        created_at=_NOW,
-        expires_at=_NOW + timedelta(hours=12),
+        created_at=created_at,
+        expires_at=created_at + timedelta(hours=12),
         correlation_id="corr-http-sec",
         is_mock=True,
     )
@@ -221,6 +226,7 @@ class TestAuthenticatedHTTPSecurity:
         self, sec_settings: Settings
     ) -> None:
         requester_id = uuid4()
+        reviewer_id = uuid4()
         customer_id = uuid4()
         biz_id = uuid4()
         admin_id = uuid4()
@@ -229,6 +235,9 @@ class TestAuthenticatedHTTPSecurity:
             {
                 requester_id: UserProfileRecord(
                     user_id=requester_id, role="risk_analyst", account_status="active"
+                ),
+                reviewer_id: UserProfileRecord(
+                    user_id=reviewer_id, role="risk_analyst", account_status="active"
                 ),
                 customer_id: UserProfileRecord(
                     user_id=customer_id, role="customer", account_status="active"
@@ -248,12 +257,19 @@ class TestAuthenticatedHTTPSecurity:
             request_id="req-seed",
             authorized_scope=DataScope.RISK_SCOPE,
         )
-        prop = _proposal_for(requester_id, DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
+        evaluation_time = datetime.now(UTC)
+        prop = _proposal_for(
+            requester_id,
+            DashboardRole.RISK_ANALYST,
+            DataScope.RISK_SCOPE,
+            now=evaluation_time,
+        )
         await app.state.approval_engine.create_approval_request(
-            proposal=prop, identity=req_ctx, now=datetime.now(UTC)
+            proposal=prop, identity=req_ctx, now=evaluation_time
         )
 
         tok_req = make_hs256_jwt(sub=str(requester_id))
+        tok_reviewer = make_hs256_jwt(sub=str(reviewer_id))
         tok_cust = make_hs256_jwt(sub=str(customer_id))
         tok_biz = make_hs256_jwt(sub=str(biz_id))
         tok_admin = make_hs256_jwt(sub=str(admin_id))
@@ -261,6 +277,25 @@ class TestAuthenticatedHTTPSecurity:
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://testserver"
         ) as client:
+            # Requester and catalog-authorized same-scope reviewer can inspect pending requests.
+            resp_req_get = await client.get(
+                f"/api/v1/agent/actions/{prop.action_id}",
+                headers={"Authorization": f"Bearer {tok_req}"},
+            )
+            resp_reviewer_get = await client.get(
+                f"/api/v1/agent/actions/{prop.action_id}",
+                headers={"Authorization": f"Bearer {tok_reviewer}"},
+            )
+            assert resp_req_get.status_code == 200
+            assert resp_reviewer_get.status_code == 200
+
+            # Same-scope visibility alone is not sufficient; this action excludes business roles.
+            resp_biz_get = await client.get(
+                f"/api/v1/agent/actions/{prop.action_id}",
+                headers={"Authorization": f"Bearer {tok_biz}"},
+            )
+            assert resp_biz_get.status_code == 403
+
             # Unexpected field on ActionApprovalActionBody -> 422
             resp_extra = await client.post(
                 f"/api/v1/agent/actions/{prop.action_id}/approve",
@@ -316,6 +351,23 @@ class TestAuthenticatedHTTPSecurity:
                 headers={"Authorization": f"Bearer {tok_admin}"},
             )
             assert resp_ok.status_code == 200
+
+            # After the decision, only requester, recorded approver, and admin retain read access.
+            peer_after_decision = await client.get(
+                f"/api/v1/agent/actions/{prop.action_id}",
+                headers={"Authorization": f"Bearer {tok_reviewer}"},
+            )
+            owner_after_decision = await client.get(
+                f"/api/v1/agent/actions/{prop.action_id}",
+                headers={"Authorization": f"Bearer {tok_req}"},
+            )
+            admin_after_decision = await client.get(
+                f"/api/v1/agent/actions/{prop.action_id}",
+                headers={"Authorization": f"Bearer {tok_admin}"},
+            )
+            assert peer_after_decision.status_code == 403
+            assert owner_after_decision.status_code == 200
+            assert admin_after_decision.status_code == 200
 
             # Customer, cross-scope biz, and distinct admin cannot execute via HTTP -> 403
             for tok in (tok_cust, tok_biz, tok_admin):

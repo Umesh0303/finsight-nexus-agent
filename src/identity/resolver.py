@@ -3,7 +3,7 @@
 from typing import Protocol
 from uuid import UUID
 
-from src.api.exceptions import AuthenticationError, AuthorizationError
+from src.api.exceptions import AppError, AuthenticationError, AuthorizationError
 from src.audit.models import AuditEventType
 from src.audit.service import AuditService
 from src.config.settings import Settings
@@ -63,7 +63,22 @@ class IdentityService:
             metadata={"algorithm": claims.algorithm},
         )
 
-        profile = await self._profile_store.get_user_profile(user_id=claims.user_id, user_jwt=token)
+        try:
+            profile = await self._profile_store.get_user_profile(
+                user_id=claims.user_id,
+                user_jwt=token,
+            )
+        except AppError as exc:
+            await self._audit.record(
+                request_id=request_id,
+                event_type=AuditEventType.IDENTITY_DENIED,
+                access_decision="DENY",
+                reason_code="profile_lookup_failed",
+                user_id=claims.user_id,
+                metadata={"error_code": exc.error_code},
+            )
+            raise
+
         if profile is None:
             await self._audit.record(
                 request_id=request_id,
@@ -75,6 +90,31 @@ class IdentityService:
             raise AuthorizationError(
                 "User profile was not found or is not accessible.",
                 error_code="profile_not_found",
+            )
+
+        if not isinstance(profile, UserProfileRecord):
+            await self._audit.record(
+                request_id=request_id,
+                event_type=AuditEventType.IDENTITY_DENIED,
+                access_decision="DENY",
+                reason_code="invalid_profile_record",
+                user_id=claims.user_id,
+            )
+            raise AuthorizationError(
+                "User profile record is invalid.",
+                error_code="invalid_profile_record",
+            )
+        if profile.user_id != claims.user_id:
+            await self._audit.record(
+                request_id=request_id,
+                event_type=AuditEventType.IDENTITY_DENIED,
+                access_decision="DENY",
+                reason_code="profile_identity_mismatch",
+                user_id=claims.user_id,
+            )
+            raise AuthorizationError(
+                "User profile does not match the authenticated identity.",
+                error_code="profile_identity_mismatch",
             )
 
         normalized_status = profile.account_status.strip().lower()
@@ -144,7 +184,7 @@ class IdentityService:
         identity = IdentityContext(
             user_id=claims.user_id,
             role=role,
-            account_status=profile.account_status,
+            account_status=normalized_status,
             auth_method="supabase_jwt",
             request_id=request_id,
             authorized_scope=scope,

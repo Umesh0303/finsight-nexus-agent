@@ -21,6 +21,7 @@ _TEST_AUDIENCE = "authenticated"
 def sec_settings() -> Settings:
     """Isolated deterministic settings for Phase 9 security tests."""
     return Settings(
+        _env_file=None,
         environment="development",
         debug=False,
         log_level="INFO",

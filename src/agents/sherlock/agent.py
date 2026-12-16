@@ -107,7 +107,7 @@ class SherlockAgent:
             return SubAgentResponse(
                 agent_name=AgentName.SHERLOCK,
                 execution_status="failed",
-                limitations=[exc.message],
+                limitations=[f"{exc.error_code}: {exc.message}"],
                 execution_duration_ms=duration_ms,
                 is_mock=self._provider.is_mock,
             )

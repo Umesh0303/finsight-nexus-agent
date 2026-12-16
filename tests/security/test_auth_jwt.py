@@ -17,12 +17,15 @@ TEST_ISSUER = "https://example.supabase.co/auth/v1"
 TEST_AUDIENCE = "authenticated"
 
 
-def _make_settings(*, secret: str = TEST_SECRET) -> Settings:
+def _make_settings(
+    *, secret: str = TEST_SECRET, audience: str = TEST_AUDIENCE
+) -> Settings:
     return Settings(
+        _env_file=None,
         supabase_url="https://example.supabase.co",
         supabase_jwt_secret=SecretStr(secret),
         supabase_jwt_issuer=TEST_ISSUER,
-        supabase_jwt_audience=TEST_AUDIENCE,
+        supabase_jwt_audience=audience,
         supabase_allowed_jwt_algorithms=["HS256", "RS256"],
     )
 
@@ -31,17 +34,15 @@ def _mint_hs256(
     *,
     sub: str | None = None,
     iss: str = TEST_ISSUER,
-    aud: str = TEST_AUDIENCE,
+    aud: str | None = TEST_AUDIENCE,
     exp_offset: int = 300,
     nbf_offset: int | None = None,
     secret: str = TEST_SECRET,
 ) -> str:
     now = int(time.time())
-    payload: dict[str, Any] = {
-        "iss": iss,
-        "aud": aud,
-        "exp": now + exp_offset,
-    }
+    payload: dict[str, Any] = {"iss": iss, "exp": now + exp_offset}
+    if aud is not None:
+        payload["aud"] = aud
     if sub is not None:
         payload["sub"] = sub
     if nbf_offset is not None:
@@ -56,6 +57,46 @@ def test_valid_hs256_jwt_succeeds() -> None:
     assert claims.user_id == uid
     assert claims.issuer == TEST_ISSUER
     assert claims.algorithm == "HS256"
+
+
+def test_missing_configured_audience_rejects_authentication() -> None:
+    verifier = SupabaseJWTVerifier(_make_settings(audience=""))
+    with pytest.raises(AuthenticationError) as exc_info:
+        verifier.verify(_mint_hs256(sub=str(uuid4())))
+    assert exc_info.value.error_code == "auth_not_configured"
+
+
+def test_missing_jwks_configuration_rejects_asymmetric_jwt() -> None:
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    token = jwt.encode(
+        {
+            "sub": str(uuid4()),
+            "iss": TEST_ISSUER,
+            "aud": TEST_AUDIENCE,
+            "exp": int(time.time()) + 300,
+        },
+        private_key,
+        algorithm="RS256",
+    )
+    settings = Settings(
+        _env_file=None,
+        supabase_jwt_issuer=TEST_ISSUER,
+        supabase_jwt_audience=TEST_AUDIENCE,
+        supabase_allowed_jwt_algorithms=["RS256"],
+    )
+
+    with pytest.raises(AuthenticationError) as exc_info:
+        SupabaseJWTVerifier(settings).verify(token)
+
+    assert exc_info.value.error_code == "auth_not_configured"
+    assert exc_info.value.message == "JWT verification is not configured."
+
+
+def test_token_missing_audience_is_rejected() -> None:
+    verifier = SupabaseJWTVerifier(_make_settings())
+    with pytest.raises(AuthenticationError) as exc_info:
+        verifier.verify(_mint_hs256(sub=str(uuid4()), aud=None))
+    assert exc_info.value.error_code == "invalid_audience"
 
 
 def test_valid_rs256_jwks_jwt_succeeds() -> None:

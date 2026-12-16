@@ -58,7 +58,7 @@ async def test_atlas_denies_risk_analyst_customer_and_invalid_context() -> None:
     assert resp.execution_status == "failed"
 
 
-async def test_nexus_executes_real_atlas_for_business_analyst() -> None:
+async def test_nexus_executes_default_synthetic_atlas_for_business_analyst() -> None:
     engine = PermissionEngine(audit_service=AuditService())
     orch = NexusOrchestrator(permission_engine=engine)
     biz_id = _identity(DashboardRole.BUSINESS_ANALYST, DataScope.BUSINESS_SCOPE)

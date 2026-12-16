@@ -3,7 +3,7 @@
 from enum import StrEnum
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
 
 
 class DashboardRole(StrEnum):
@@ -50,11 +50,18 @@ class VerifiedTokenClaims(BaseModel):
 class UserProfileRecord(BaseModel):
     """Trusted server-side profile record from public.profiles."""
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     user_id: UUID
     role: str
     account_status: str
+
+    @field_validator("role", "account_status", mode="before")
+    @classmethod
+    def validate_non_blank_text(cls, value: object) -> str:
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("Profile role and account_status must be non-empty strings.")
+        return value.strip()
 
 
 class IdentityContext(BaseModel):

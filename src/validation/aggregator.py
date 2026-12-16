@@ -10,6 +10,7 @@ from src.agents.nexus.schemas import (
     AggregatedTaskResult,
     ConflictItem,
     ExecutionPlan,
+    IntentCategory,
     SubAgentResponse,
 )
 from src.orchestration.protocol import AgentResponseEnvelope
@@ -59,7 +60,13 @@ class ResultAggregator:
             )
 
         if not plan.selected_agents:
-            limitations.append("No permitted sub-agents were selected for this request.")
+            if plan.intent == IntentCategory.UNRELATED:
+                limitations.append(
+                    "Query was classified as unrelated to financial intelligence, "
+                    "fraud investigation, or business analytics; no sub-agent applies."
+                )
+            else:
+                limitations.append("No permitted sub-agents were selected for this request.")
 
         expected_agents = set(plan.selected_agents) if plan.selected_agents else None
 
@@ -179,9 +186,7 @@ class ResultAggregator:
             overall_confidence=overall_confidence,
             limitations=limitations,
             partial_success=bool(successful_agents) and (has_failure or bool(failed_agents)),
-            contains_mock_data=(
-                any(r.is_mock for r in validated_outputs) if validated_outputs else True
-            ),
+            contains_mock_data=any(r.is_mock for r in validated_outputs),
         )
 
     def _detect_conflicts(self, outputs: list[NormalizedAgentOutput]) -> list[ConflictItem]:

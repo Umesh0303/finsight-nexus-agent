@@ -5,12 +5,14 @@ from typing import Any
 from uuid import UUID
 
 import httpx
+from pydantic import ValidationError
 
 from src.api.exceptions import AppError
 from src.config.settings import Settings
-from src.identity.models import UserProfileRecord
+from src.identity.models import DashboardRole, UserProfileRecord
 
 _SAFE_COLUMN_RE = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
+_RESERVED_FILTER_NAMES = frozenset({"select", "limit"})
 
 ALLOWED_RESOURCES: frozenset[str] = frozenset(
     {
@@ -51,7 +53,7 @@ class SupabasePostgRESTRepository:
         }
 
     async def health_ping(self) -> bool:
-        """Verify Supabase REST endpoint reachability without privileged credentials."""
+        """Check Supabase URL configuration without performing network I/O."""
         return bool(self._settings.supabase_url)
 
     async def fetch_scoped(
@@ -79,10 +81,28 @@ class SupabasePostgRESTRepository:
                     error_code="invalid_field_name",
                 )
 
+        if not select_fields:
+            raise AppError(
+                "At least one field must be selected.",
+                status_code=422,
+                error_code="empty_field_selection",
+            )
+
+        for filter_name in filters:
+            if (
+                not _SAFE_COLUMN_RE.fullmatch(filter_name)
+                or filter_name in _RESERVED_FILTER_NAMES
+            ):
+                raise AppError(
+                    "Invalid filter name in data request.",
+                    status_code=422,
+                    error_code="invalid_filter_name",
+                )
+
         params: dict[str, str] = {
+            **filters,
             "select": ",".join(select_fields),
             "limit": str(min(max(limit, 1), 100)),
-            **filters,
         }
         url = f"{self._settings.supabase_url.rstrip('/')}/rest/v1/{resource}"
         headers = self._base_headers(user_jwt)
@@ -107,8 +127,22 @@ class SupabasePostgRESTRepository:
                 error_code="data_access_rejected",
             )
 
-        data = resp.json()
-        return data if isinstance(data, list) else []
+        try:
+            data = resp.json()
+        except ValueError as exc:
+            raise AppError(
+                "Database returned an invalid data response.",
+                status_code=502,
+                error_code="invalid_data_response",
+            ) from exc
+
+        if not isinstance(data, list) or any(not isinstance(row, dict) for row in data):
+            raise AppError(
+                "Database returned an unexpected data response shape.",
+                status_code=502,
+                error_code="invalid_data_response",
+            )
+        return data
 
 
 class SupabaseProfileStore:
@@ -127,9 +161,38 @@ class SupabaseProfileStore:
         )
         if not rows:
             return None
+        if len(rows) != 1:
+            raise AppError(
+                "Database returned an unexpected number of profile records.",
+                status_code=502,
+                error_code="invalid_profile_record",
+            )
+
         row = rows[0]
-        return UserProfileRecord(
-            user_id=UUID(str(row["id"])),
-            role=str(row["role"]),
-            account_status=str(row["account_status"]),
-        )
+        if set(row) != {"id", "role", "account_status"}:
+            raise AppError(
+                "Database returned an invalid profile record.",
+                status_code=502,
+                error_code="invalid_profile_record",
+            )
+        try:
+            profile = UserProfileRecord(
+                user_id=UUID(str(row["id"])),
+                role=row["role"],
+                account_status=row["account_status"],
+            )
+            normalized_role = DashboardRole(profile.role.lower()).value
+        except (KeyError, TypeError, ValueError, ValidationError) as exc:
+            raise AppError(
+                "Database returned an invalid profile record.",
+                status_code=502,
+                error_code="invalid_profile_record",
+            ) from exc
+
+        if profile.user_id != user_id:
+            raise AppError(
+                "Database returned a profile for an unexpected identity.",
+                status_code=502,
+                error_code="profile_identity_mismatch",
+            )
+        return profile.model_copy(update={"role": normalized_role})

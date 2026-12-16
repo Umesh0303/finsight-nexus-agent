@@ -107,6 +107,41 @@ class HumanInTheLoopApprovalEngine:
         """Return count of currently active per-action locks."""
         return self._lock_registry.active_lock_count
 
+    @staticmethod
+    def _identity_can_inspect(identity: IdentityContext) -> bool:
+        return (
+            identity.account_status.strip().lower() == "active"
+            and identity.role not in {DashboardRole.CUSTOMER, DashboardRole.UNASSIGNED}
+            and identity.authorized_scope != DataScope.NONE
+            and ROLE_TO_SCOPE[identity.role] == identity.authorized_scope
+        )
+
+    @staticmethod
+    def _can_view_approval(
+        *,
+        proposal: ActionProposal,
+        approval: ApprovalRequest,
+        caller_identity: IdentityContext,
+    ) -> bool:
+        if not HumanInTheLoopApprovalEngine._identity_can_inspect(caller_identity):
+            return False
+        if caller_identity.role == DashboardRole.ADMIN:
+            return True
+        if caller_identity.authorized_scope != approval.scope:
+            return False
+        catalog_entry = ALLOWLISTED_ACTION_CATALOG[proposal.action_type]
+        if (
+            caller_identity.role not in catalog_entry.permitted_roles
+            or caller_identity.authorized_scope not in catalog_entry.permitted_scopes
+        ):
+            return False
+        if caller_identity.user_id in {
+            approval.requester_user_id,
+            approval.approver_user_id,
+        }:
+            return True
+        return approval.status == ApprovalStatus.PENDING_APPROVAL
+
     async def _record_denial_audit(
         self,
         *,
@@ -258,9 +293,10 @@ class HumanInTheLoopApprovalEngine:
         """Record a human approve/reject decision with SoD, hash, and TTL enforcement."""
         decided_at = now or decision.decided_at
         if (
-            approver_identity.account_status != "active"
+            approver_identity.account_status.strip().lower() != "active"
             or approver_identity.role in {DashboardRole.CUSTOMER, DashboardRole.UNASSIGNED}
             or approver_identity.authorized_scope == DataScope.NONE
+            or ROLE_TO_SCOPE[approver_identity.role] != approver_identity.authorized_scope
         ):
             await self._record_denial_audit(
                 actor_identity=approver_identity,
@@ -514,9 +550,14 @@ class HumanInTheLoopApprovalEngine:
         actor_identity: IdentityContext,
     ) -> ApprovalRequest:
         """Cancel a pending approval request (requester or admin only)."""
-        if actor_identity.account_status != "active":
+        if (
+            actor_identity.account_status.strip().lower() != "active"
+            or actor_identity.role in {DashboardRole.CUSTOMER, DashboardRole.UNASSIGNED}
+            or actor_identity.authorized_scope == DataScope.NONE
+            or ROLE_TO_SCOPE[actor_identity.role] != actor_identity.authorized_scope
+        ):
             raise ApprovalEngineError(
-                "Inactive accounts cannot cancel approval requests.",
+                "Actor is not authorized to cancel approval requests.",
                 reason_code="unauthorized_actor",
                 status_code=403,
             )
@@ -531,12 +572,15 @@ class HumanInTheLoopApprovalEngine:
                 )
             proposal, current = record
 
-            if (
-                actor_identity.role != DashboardRole.ADMIN
-                and actor_identity.user_id != current.requester_user_id
+            catalog_entry = ALLOWLISTED_ACTION_CATALOG[proposal.action_type]
+            if actor_identity.role != DashboardRole.ADMIN and (
+                actor_identity.user_id != current.requester_user_id
+                or actor_identity.authorized_scope != current.scope
+                or actor_identity.role not in catalog_entry.permitted_roles
+                or actor_identity.authorized_scope not in catalog_entry.permitted_scopes
             ):
                 raise ApprovalEngineError(
-                    "Only the requester or an admin may cancel an approval request.",
+                    "Only an authorized requester in the active scope or an admin may cancel.",
                     reason_code="unauthorized_cancel",
                     status_code=403,
                 )
@@ -567,11 +611,8 @@ class HumanInTheLoopApprovalEngine:
         action_id: UUID,
         caller_identity: IdentityContext,
     ) -> tuple[ActionProposal, ApprovalRequest]:
-        """Retrieve an approval record if caller is authorized within scope."""
-        if (
-            caller_identity.account_status != "active"
-            or caller_identity.role in {DashboardRole.CUSTOMER, DashboardRole.UNASSIGNED}
-        ):
+        """Return approval details only to its requester, decider, admin, or eligible reviewer."""
+        if not self._identity_can_inspect(caller_identity):
             raise ApprovalEngineError(
                 "Caller is not authorized to inspect approvals.",
                 reason_code="unauthorized_caller",
@@ -585,14 +626,47 @@ class HumanInTheLoopApprovalEngine:
                 status_code=404,
             )
         proposal, approval_req = record
-        if (
-            caller_identity.role != DashboardRole.ADMIN
-            and caller_identity.user_id != approval_req.requester_user_id
-            and caller_identity.authorized_scope != approval_req.scope
+        if not self._can_view_approval(
+            proposal=proposal,
+            approval=approval_req,
+            caller_identity=caller_identity,
         ):
+            await self._record_denial_audit(
+                actor_identity=caller_identity,
+                action_id=action_id,
+                task_id=proposal.task_id,
+                action_type=proposal.action_type.value,
+                source_agent=proposal.source_agent.value,
+                correlation_id=approval_req.correlation_id,
+                reason_code="approval_visibility_denied",
+            )
             raise ApprovalEngineError(
-                "Cross-scope access to approval request denied.",
+                "Caller is not authorized to inspect this approval request.",
                 reason_code="cross_scope_access_denied",
                 status_code=403,
             )
         return proposal, approval_req
+
+    async def list_approvals_for_task(
+        self,
+        *,
+        task_id: UUID,
+        caller_identity: IdentityContext,
+    ) -> list[tuple[ActionProposal, ApprovalRequest]]:
+        """Filter approval records at the service boundary before they leave the API."""
+        if not self._identity_can_inspect(caller_identity):
+            raise ApprovalEngineError(
+                "Caller is not authorized to inspect approvals.",
+                reason_code="unauthorized_caller",
+                status_code=403,
+            )
+        records = await self._repo.list_by_task_id(task_id)
+        return [
+            (proposal, approval)
+            for proposal, approval in records
+            if self._can_view_approval(
+                proposal=proposal,
+                approval=approval,
+                caller_identity=caller_identity,
+            )
+        ]

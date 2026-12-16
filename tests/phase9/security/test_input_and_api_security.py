@@ -18,7 +18,7 @@ from src.agents.nexus.decision_engine import (
     DecisionResult,
     DecisionStatus,
 )
-from src.api.dependencies import get_identity_context
+from src.api.dependencies import get_bearer_token, get_identity_context
 from src.approvals.catalog import ActionType, RiskTier
 from src.approvals.schemas import ApprovalRequest, ApprovalStatus
 from src.config.settings import Settings
@@ -38,6 +38,7 @@ class TestAPIInputSecurity:
         app = create_app(settings=sec_settings)
         risk_user = make_identity(role=DashboardRole.RISK_ANALYST, scope=DataScope.RISK_SCOPE)
         app.dependency_overrides[get_identity_context] = lambda: risk_user
+        app.dependency_overrides[get_bearer_token] = lambda: "synthetic-test-token"
 
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://testserver"
@@ -73,6 +74,7 @@ class TestAPIInputSecurity:
         app = create_app(settings=sec_settings)
         risk_user = make_identity(role=DashboardRole.RISK_ANALYST, scope=DataScope.RISK_SCOPE)
         app.dependency_overrides[get_identity_context] = lambda: risk_user
+        app.dependency_overrides[get_bearer_token] = lambda: "synthetic-test-token"
 
         nested: dict[str, Any] = {"leaf": "x"}
         for _ in range(40):

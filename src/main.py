@@ -15,7 +15,9 @@ from src.api.v1.router import api_v1_router
 from src.audit.service import AuditService
 from src.config.logging import configure_logging, get_logger
 from src.config.settings import Settings, get_settings
-from src.memory.task_store import InMemoryTaskRepository
+from src.data_access.db import PostgresDatabase
+from src.data_access.postgres_repos import PostgresAuditRepository, PostgresTaskRepository
+from src.memory.task_store import InMemoryTaskRepository, TaskRepository
 from src.permissions.controller import PermissionEngine
 
 logger = get_logger(__name__)
@@ -32,11 +34,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         environment=settings.environment,
         integration_readiness=settings.integration_readiness(),
     )
-    yield
-    bg_tasks: set[asyncio.Task[None]] = getattr(app.state, "background_tasks", set())
-    if bg_tasks:
-        await asyncio.gather(*list(bg_tasks), return_exceptions=True)
-    logger.info("service_stopping", app_name=settings.app_name)
+    db: PostgresDatabase | None = getattr(app.state, "postgres_db", None)
+    try:
+        if db is not None:
+            await db.open()
+        yield
+    finally:
+        bg_tasks: set[asyncio.Task[None]] = getattr(app.state, "background_tasks", set())
+        if bg_tasks:
+            await asyncio.gather(*list(bg_tasks), return_exceptions=True)
+        if db is not None:
+            await db.close()
+        logger.info("service_stopping", app_name=settings.app_name)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -56,11 +65,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.settings = resolved_settings
-    audit_service = AuditService()
+    app.dependency_overrides[get_settings] = lambda: resolved_settings
+    if resolved_settings.persistence_backend == "postgres":
+        postgres_db = PostgresDatabase(resolved_settings)
+        app.state.postgres_db = postgres_db
+        audit_service = AuditService(repository=PostgresAuditRepository(postgres_db))
+        task_repository: TaskRepository = PostgresTaskRepository(postgres_db)
+    else:
+        app.state.postgres_db = None
+        audit_service = AuditService()
+        task_repository = InMemoryTaskRepository()
     permission_engine = PermissionEngine(audit_service=audit_service)
     app.state.audit_service = audit_service
     app.state.permission_engine = permission_engine
-    app.state.task_repository = InMemoryTaskRepository()
+    app.state.task_repository = task_repository
     app.state.nexus_orchestrator = NexusOrchestrator(permission_engine=permission_engine)
     app.state.background_tasks = set()
     app.state.active_tasks = {}
@@ -81,4 +99,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     return app
 
 
-app = create_app()
+# The ASGI entrypoint uses injected environment variables, never an implicit .env file.
+app = create_app(settings=Settings(_env_file=None))

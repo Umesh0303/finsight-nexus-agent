@@ -52,7 +52,7 @@ class Settings(BaseSettings):
     supabase_url: str = ""
     supabase_anon_key: SecretStr = SecretStr("")
     supabase_jwt_secret: SecretStr = SecretStr("")
-    supabase_jwt_audience: str = "authenticated"
+    supabase_jwt_audience: str = ""
     supabase_jwt_issuer: str = ""
     supabase_jwks_url: str = ""
     supabase_allowed_jwt_algorithms: list[str] = Field(
@@ -62,6 +62,19 @@ class Settings(BaseSettings):
     supabase_active_account_statuses: list[str] = Field(default_factory=lambda: ["active"])
     database_url: SecretStr = SecretStr("")
     agent_db_schema: str = "agent_system"
+    persistence_backend: Literal["memory", "postgres"] = "memory"
+    database_pool_min_size: int = Field(default=1, ge=1, le=10)
+    database_pool_max_size: int = Field(default=5, ge=1, le=20)
+    worker_database_pool_max_size: int = Field(default=5, ge=1, le=20)
+    api_instances: int = Field(default=1, ge=1, le=10)
+    api_workers: int = Field(default=1, ge=1, le=4)
+    worker_instances: int = Field(default=1, ge=0, le=10)
+    aux_database_pool_connections: int = Field(default=2, ge=0, le=10)
+    nexus_max_total_db_connections: int = Field(default=15, ge=2, le=50)
+    database_connect_timeout_seconds: float = Field(default=5.0, ge=1.0, le=30.0)
+    database_statement_timeout_ms: int = Field(default=8000, ge=500, le=60000)
+    database_lock_timeout_ms: int = Field(default=5000, ge=250, le=30000)
+    database_prepare_threshold: int | None = None
 
     gemini_api_key: SecretStr = SecretStr("")
     gemini_flash_model: str = "gemini-2.5-flash"
@@ -82,6 +95,21 @@ class Settings(BaseSettings):
             )
         return value
 
+    @field_validator("supabase_jwt_audience", mode="before")
+    @classmethod
+    def validate_jwt_audience(cls, value: object) -> str:
+        """Normalize an optional audience and reject malformed configured values."""
+        if value is None:
+            return ""
+        if not isinstance(value, str):
+            raise ValueError("supabase_jwt_audience must be a string.")
+        normalized = value.strip()
+        if any(char.isspace() or ord(char) < 0x21 or ord(char) == 0x7F for char in normalized):
+            raise ValueError(
+                "supabase_jwt_audience must not contain whitespace or control characters."
+            )
+        return normalized
+
     @model_validator(mode="after")
     def validate_security_invariants(self) -> "Settings":
         """Enforce safe CORS and debug settings in non-development environments."""
@@ -96,7 +124,32 @@ class Settings(BaseSettings):
             )
         if self.environment == "production" and self.debug:
             raise ValueError("debug=True is not permitted when environment='production'.")
+        if self.database_pool_min_size > self.database_pool_max_size:
+            raise ValueError(
+                "database_pool_min_size cannot exceed database_pool_max_size."
+            )
+        if self.database_pool_min_size > self.worker_database_pool_max_size:
+            raise ValueError(
+                "database_pool_min_size cannot exceed worker_database_pool_max_size."
+            )
+        total_connections = self.total_nexus_db_connections()
+        if total_connections > self.nexus_max_total_db_connections:
+            raise ValueError(
+                f"Aggregate NEXUS DB connection budget exceeded: "
+                f"{total_connections} > {self.nexus_max_total_db_connections} "
+                f"(api={self.api_instances}x{self.api_workers}x{self.database_pool_max_size}, "
+                f"worker={self.worker_instances}x{self.worker_database_pool_max_size}, "
+                f"aux={self.aux_database_pool_connections})."
+            )
         return self
+
+    def total_nexus_db_connections(self) -> int:
+        """Compute worst-case aggregate NEXUS PostgreSQL connections across all processes."""
+        return (
+            (self.api_instances * self.api_workers * self.database_pool_max_size)
+            + (self.worker_instances * self.worker_database_pool_max_size)
+            + self.aux_database_pool_connections
+        )
 
     def resolved_jwt_issuer(self) -> str:
         """Return configured JWT issuer or derive default Supabase auth issuer."""
@@ -118,7 +171,11 @@ class Settings(BaseSettings):
         """Report whether optional downstream integration configs are populated."""
         return {
             "supabase_auth_configured": bool(
-                self.resolved_jwks_url() or self.supabase_jwt_secret.get_secret_value()
+                self.supabase_jwt_audience
+                and (
+                    self.resolved_jwks_url()
+                    or self.supabase_jwt_secret.get_secret_value()
+                )
             ),
             "database_configured": bool(self.database_url.get_secret_value()),
             "gemini_configured": bool(self.gemini_api_key.get_secret_value()),

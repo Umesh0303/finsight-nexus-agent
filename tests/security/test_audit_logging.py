@@ -26,6 +26,7 @@ async def test_audit_records_approved_and_denied_data_access() -> None:
         authorized_scope=DataScope.RISK_SCOPE,
     )
     agent_ctx = await engine.authorize_agent(identity=identity, agent=AgentName.SHERLOCK)
+    customer_id = uuid4()
 
     await engine.authorize_data_request(
         identity=identity,
@@ -33,9 +34,10 @@ async def test_audit_records_approved_and_denied_data_access() -> None:
         data_request=CustomerDataRequest(
             tool_name="get_fraud_alerts",
             operation=ToolOperation.INVESTIGATE,
-            customer_ids=(uuid4(),),
+            customer_ids=(customer_id,),
             requested_fields=("alert_id", "severity"),
             purpose="Audit allow test",
+            scoped_customer_ids=(customer_id,),
         ),
     )
 
@@ -51,7 +53,7 @@ async def test_audit_records_approved_and_denied_data_access() -> None:
 
 async def test_audit_records_invalid_authentication() -> None:
     audit = AuditService()
-    settings = Settings(supabase_url="https://example.supabase.co")
+    settings = Settings(_env_file=None, supabase_url="https://example.supabase.co")
 
     class _EmptyStore:
         async def get_user_profile(self, *, user_id: object, user_jwt: str) -> None:

@@ -89,11 +89,13 @@ async def test_sherlock_gemini_fallback_and_missing_identity_fail_closed() -> No
 
     risk_id = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
     ctx = await engine.authorize_agent(identity=risk_id, agent=AgentName.SHERLOCK)
+    customer_id = uuid4()
     inv = await sherlock.investigate(
         identity=risk_id,
         agent_ctx=ctx,
         query="Review overall account activity",
-        customer_id=uuid4(),
+        customer_id=customer_id,
+        scoped_customer_ids=(customer_id,),
     )
     assert inv.intent == FraudIntent.COMPREHENSIVE_INVESTIGATION
     assert inv.is_mock is True
@@ -111,7 +113,7 @@ async def test_sherlock_gemini_fallback_and_missing_identity_fail_closed() -> No
     assert resp.execution_status == "failed"
 
 
-async def test_nexus_executes_real_sherlock_with_customer_id() -> None:
+async def test_nexus_rejects_risk_customer_lookup_without_resolved_scope() -> None:
     engine = PermissionEngine(audit_service=AuditService())
     orch = NexusOrchestrator(permission_engine=engine)
     risk_id = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
@@ -123,16 +125,15 @@ async def test_nexus_executes_real_sherlock_with_customer_id() -> None:
         query="Investigate suspicious fraud velocity and alerts",
         customer_id=cust_id,
     )
-    assert error is None
-    assert status == TaskStatus.COMPLETED
+    assert status == TaskStatus.FAILED
     assert plan is not None
     assert plan.selected_agents == [AgentName.SHERLOCK]
     assert result is not None
-    assert result.contains_mock_data is True
-    assert "sherlock" in result.metrics
-    assert float(result.metrics["sherlock"]["risk_score"]) > 0.0
-    assert int(result.metrics["sherlock"]["indicator_count"]) >= 1
-    assert any("not proof of fraud" in f["finding"].lower() for f in result.findings)
+    assert result.contains_mock_data is False
+    assert result.metrics == {}
+    assert result.findings == []
+    assert any("customer_scope_not_resolved" in limitation for limitation in result.limitations)
+    assert error is None
 
 
 async def test_sherlock_timeout_via_execution_manager() -> None:

@@ -13,14 +13,16 @@ from src.api.dependencies import (
     get_execution_engine,
     get_execution_repository,
     get_identity_context,
+    get_task_repository,
 )
 from src.approvals.engine import ApprovalEngineError, HumanInTheLoopApprovalEngine
-from src.approvals.repository import InMemoryApprovalRepository
+from src.approvals.repository import ApprovalRepository
 from src.approvals.schemas import ApprovalDecision, ApprovalRequest, ApprovalStatus
 from src.execution.engine import ControlledActionExecutionEngine, ExecutionEngineError
-from src.execution.repository import InMemoryExecutionRepository
+from src.execution.repository import ExecutionRepository
 from src.execution.schemas import ActionProposal, ExecutionOutcome
 from src.identity.models import DashboardRole, IdentityContext
+from src.memory.task_store import TaskRepository, is_task_access_authorized
 
 router = APIRouter(prefix="/agent", tags=["actions"])
 
@@ -48,21 +50,38 @@ class ActionDetailsResponse(BaseModel):
 async def list_task_actions(
     task_id: UUID,
     identity: Annotated[IdentityContext, Depends(get_identity_context)],
-    approval_repo: Annotated[InMemoryApprovalRepository, Depends(get_approval_repository)],
-    execution_repo: Annotated[InMemoryExecutionRepository, Depends(get_execution_repository)],
+    approval_engine: Annotated[HumanInTheLoopApprovalEngine, Depends(get_approval_engine)],
+    approval_repo: Annotated[ApprovalRepository, Depends(get_approval_repository)],
+    execution_repo: Annotated[ExecutionRepository, Depends(get_execution_repository)],
+    task_repo: Annotated[TaskRepository, Depends(get_task_repository)],
 ) -> list[ActionDetailsResponse]:
     """List action proposals for a task within the caller's authorized scope."""
-    if identity.role in {DashboardRole.CUSTOMER, DashboardRole.UNASSIGNED}:
+    if (
+        identity.account_status.strip().lower() != "active"
+        or identity.role in {DashboardRole.CUSTOMER, DashboardRole.UNASSIGNED}
+    ):
         raise HTTPException(status_code=403, detail="Role not authorized to view actions.")
-    records = await approval_repo.list_by_task_id(task_id)
+    task = await task_repo.get_task(
+        task_id,
+        actor_user_id=identity.user_id,
+        is_admin=identity.role == DashboardRole.ADMIN,
+        actor_role=identity.role,
+        actor_scope=identity.authorized_scope,
+    )
+    if task is None or not is_task_access_authorized(
+        task,
+        actor_user_id=identity.user_id,
+        is_admin=identity.role == DashboardRole.ADMIN,
+        actor_role=identity.role,
+        actor_scope=identity.authorized_scope,
+    ):
+        raise HTTPException(status_code=404, detail="Task was not found.")
+    records = await approval_engine.list_approvals_for_task(
+        task_id=task_id,
+        caller_identity=identity,
+    )
     visible: list[ActionDetailsResponse] = []
     for proposal, approval in records:
-        if (
-            identity.role != DashboardRole.ADMIN
-            and identity.user_id != approval.requester_user_id
-            and identity.authorized_scope != approval.scope
-        ):
-            continue
         outcome = await execution_repo.get_by_action_id(proposal.action_id)
         visible.append(
             ActionDetailsResponse(proposal=proposal, approval=approval, execution=outcome)
@@ -75,7 +94,7 @@ async def get_action_details(
     action_id: UUID,
     identity: Annotated[IdentityContext, Depends(get_identity_context)],
     approval_engine: Annotated[HumanInTheLoopApprovalEngine, Depends(get_approval_engine)],
-    execution_repo: Annotated[InMemoryExecutionRepository, Depends(get_execution_repository)],
+    execution_repo: Annotated[ExecutionRepository, Depends(get_execution_repository)],
 ) -> ActionDetailsResponse:
     """Retrieve a single action proposal, its approval state, and execution outcome."""
     try:
