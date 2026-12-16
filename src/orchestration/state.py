@@ -1,5 +1,6 @@
 """LangGraph StateGraph state definition for NEXUS orchestration."""
 
+from datetime import datetime
 from typing import TypedDict
 from uuid import UUID
 
@@ -30,3 +31,4 @@ class NexusGraphState(TypedDict, total=False):
     status: TaskStatus
     error: str | None
     cancelled: bool
+    started_at: datetime

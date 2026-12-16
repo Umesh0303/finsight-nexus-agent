@@ -1,5 +1,6 @@
 """Pydantic v2 schemas for NEXUS orchestration, planning, and sub-agent contracts."""
 
+from datetime import datetime
 from enum import StrEnum
 from typing import Any, Literal
 from uuid import UUID, uuid4
@@ -88,6 +89,21 @@ class ConflictItem(BaseModel):
     severity: Literal["low", "medium", "high"] = "medium"
 
 
+class OrchestratorExecutionTrace(BaseModel):
+    """Explicit orchestration trace identifying NEXUS and sub-agent execution."""
+
+    model_config = ConfigDict(frozen=True)
+
+    orchestrator: AgentName = AgentName.NEXUS
+    orchestration_status: TaskStatus
+    selected_sub_agents: list[AgentName] = Field(default_factory=list)
+    execution_strategy: ExecutionStrategy
+    successful_agents: list[AgentName] = Field(default_factory=list)
+    failed_agents: list[AgentName] = Field(default_factory=list)
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+
+
 class AggregatedTaskResult(BaseModel):
     """Unified, validated response returned by NEXUS."""
 
@@ -109,3 +125,4 @@ class AggregatedTaskResult(BaseModel):
     limitations: list[str] = Field(default_factory=list)
     partial_success: bool = False
     contains_mock_data: bool = True
+    execution_trace: OrchestratorExecutionTrace | None = None

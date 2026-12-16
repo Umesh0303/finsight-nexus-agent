@@ -1,5 +1,6 @@
 """LangGraph StateGraph construction for NEXUS Autonomous Orchestrator."""
 
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from langgraph.checkpoint.memory import MemorySaver
@@ -27,9 +28,14 @@ def build_nexus_graph(
     """Build and compile the NEXUS LangGraph StateGraph."""
 
     async def initialize_task(state: NexusGraphState) -> dict[str, Any]:
+        started_at = datetime.now(UTC)
         if state.get("cancelled"):
-            return {"status": TaskStatus.CANCELLED, "error": "Task was cancelled before start."}
-        return {"status": TaskStatus.PLANNING, "error": None}
+            return {
+                "status": TaskStatus.CANCELLED,
+                "error": "Task was cancelled before start.",
+                "started_at": started_at,
+            }
+        return {"status": TaskStatus.PLANNING, "error": None, "started_at": started_at}
 
     async def classify_intent(state: NexusGraphState) -> dict[str, Any]:
         intent, candidates = classifier.classify(state["query"])
@@ -89,11 +95,6 @@ def build_nexus_graph(
     async def aggregate_and_validate(state: NexusGraphState) -> dict[str, Any]:
         identity = state.get("identity")
         corr_id = identity.request_id if identity is not None else None
-        aggregated = aggregator.aggregate(
-            plan=state["plan"],
-            responses=state.get("agent_responses", []),
-            correlation_id=corr_id,
-        )
         all_failed = bool(state.get("agent_responses")) and all(
             r.execution_status != "success" for r in state.get("agent_responses", [])
         )
@@ -103,6 +104,14 @@ def build_nexus_graph(
             final_status = TaskStatus.FAILED
         else:
             final_status = TaskStatus.COMPLETED
+        aggregated = aggregator.aggregate(
+            plan=state["plan"],
+            responses=state.get("agent_responses", []),
+            correlation_id=corr_id,
+            final_status=final_status,
+            started_at=state.get("started_at"),
+            completed_at=datetime.now(UTC),
+        )
         return {
             "aggregated_result": aggregated,
             "status": final_status,

@@ -29,6 +29,7 @@ from src.identity.resolver import IdentityService
 from src.memory.task_store import TaskRecord, TaskRepository, is_task_access_authorized
 from src.schemas.tasks import (
     AgentTaskCreateRequest,
+    AgentTaskEventsResponse,
     AgentTaskStatusResponse,
     AgentTaskSubmissionResponse,
     TaskStatus,
@@ -321,7 +322,8 @@ async def submit_agent_task(
         status=record.status,
         created_at=record.created_at,
         status_url=f"/api/v1/agent/tasks/{record.task_id}",
-        events_url=f"/api/v1/agent/tasks/{record.task_id}/result",
+        events_url=f"/api/v1/agent/tasks/{record.task_id}/events",
+        result_url=f"/api/v1/agent/tasks/{record.task_id}/result",
     )
 
 
@@ -410,6 +412,43 @@ async def cancel_agent_task(
         metadata={"task_id": str(task_id)},
     )
     return _to_status_response(updated or record)
+
+
+@router.get(
+    "/{task_id}/events",
+    response_model=AgentTaskEventsResponse,
+    summary="Get lifecycle and audit events for an agent task",
+)
+async def get_agent_task_events(
+    task_id: UUID,
+    identity: AuthorizedAgentUserDep,
+    task_repo: Annotated[TaskRepository, Depends(get_task_repository)],
+    audit_service: Annotated[AuditService, Depends(get_audit_service)],
+) -> AgentTaskEventsResponse:
+    """Return sanitized task-scoped lifecycle/audit events for authorized callers."""
+    record = _ensure_task_access(
+        await task_repo.get_task(
+            task_id,
+            actor_user_id=identity.user_id,
+            is_admin=identity.role == DashboardRole.ADMIN,
+            actor_role=identity.role,
+            actor_scope=identity.authorized_scope,
+        ),
+        identity,
+    )
+    user_filter = None if identity.role == DashboardRole.ADMIN else identity.user_id
+    all_events = await audit_service.list_events(user_id=user_filter, limit=200)
+    task_id_str = str(task_id)
+    task_events = [
+        event for event in all_events if str(event.metadata.get("task_id", "")) == task_id_str
+    ]
+    return AgentTaskEventsResponse(
+        request_id=record.task_id,
+        status=record.status,
+        events=task_events,
+        created_at=record.created_at,
+        updated_at=record.updated_at,
+    )
 
 
 @router.get(

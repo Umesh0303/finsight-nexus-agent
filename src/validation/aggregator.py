@@ -1,6 +1,7 @@
 """Result aggregator, normalizer, validator, and conflict detector for NEXUS."""
 
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -11,10 +12,11 @@ from src.agents.nexus.schemas import (
     ConflictItem,
     ExecutionPlan,
     IntentCategory,
+    OrchestratorExecutionTrace,
     SubAgentResponse,
 )
 from src.orchestration.protocol import AgentResponseEnvelope
-from src.schemas.tasks import AgentName
+from src.schemas.tasks import AgentName, TaskStatus
 from src.validation.normalizer import NormalizedAgentOutput, OutputNormalizer
 from src.validation.validator import OutputValidator
 
@@ -37,6 +39,9 @@ class ResultAggregator:
         plan: ExecutionPlan,
         responses: Sequence[SubAgentResponse | AgentResponseEnvelope],
         correlation_id: str | None = None,
+        final_status: TaskStatus | None = None,
+        started_at: datetime | None = None,
+        completed_at: datetime | None = None,
     ) -> AggregatedTaskResult:
         """Validate, normalize, cross-check, and combine sub-agent responses."""
         findings: list[dict[str, Any]] = []
@@ -168,6 +173,26 @@ class ResultAggregator:
         if conflicts and overall_confidence > 0.0:
             overall_confidence = round(max(0.1, overall_confidence - 0.15), 3)
 
+        resolved_status = final_status
+        if resolved_status is None:
+            if plan.denied_agents and not plan.selected_agents:
+                resolved_status = TaskStatus.REJECTED
+            elif responses and not successful_agents:
+                resolved_status = TaskStatus.FAILED
+            else:
+                resolved_status = TaskStatus.COMPLETED
+
+        trace = OrchestratorExecutionTrace(
+            orchestrator=AgentName.NEXUS,
+            orchestration_status=resolved_status,
+            selected_sub_agents=list(plan.selected_agents),
+            execution_strategy=plan.execution_strategy,
+            successful_agents=list(successful_agents),
+            failed_agents=list(failed_agents),
+            started_at=started_at,
+            completed_at=completed_at or datetime.now(UTC),
+        )
+
         return AggregatedTaskResult(
             task_id=plan.task_id,
             intent=plan.intent,
@@ -187,6 +212,7 @@ class ResultAggregator:
             limitations=limitations,
             partial_success=bool(successful_agents) and (has_failure or bool(failed_agents)),
             contains_mock_data=any(r.is_mock for r in validated_outputs),
+            execution_trace=trace,
         )
 
     def _detect_conflicts(self, outputs: list[NormalizedAgentOutput]) -> list[ConflictItem]:

@@ -9,6 +9,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from src.audit.models import AuditEvent
+
 
 class AgentName(StrEnum):
     """Finalized four-agent roster (no additional agents permitted)."""
@@ -141,6 +143,17 @@ class AgentTaskSubmissionResponse(BaseModel):
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     status_url: str
     events_url: str
+    result_url: str | None = None
+
+
+class AgentTaskEventsResponse(BaseModel):
+    """Sanitized lifecycle and security audit events for a single agent task."""
+
+    request_id: UUID
+    status: TaskStatus
+    events: list[AuditEvent] = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime
 
 
 class AgentTaskStatusResponse(BaseModel):
