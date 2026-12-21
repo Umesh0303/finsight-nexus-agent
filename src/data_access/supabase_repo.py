@@ -17,11 +17,11 @@ _RESERVED_FILTER_NAMES = frozenset({"select", "limit"})
 ALLOWED_RESOURCES: frozenset[str] = frozenset(
     {
         "profiles",
+        "customers",
         "accounts",
         "transactions",
         "fraud_alerts",
-        "merchant_metrics",
-        "customer_segments",
+        "merchants",
     }
 )
 
@@ -155,7 +155,7 @@ class SupabaseProfileStore:
         rows = await self._repo.fetch_scoped(
             user_jwt=user_jwt,
             resource="profiles",
-            select_fields=("id", "role", "account_status"),
+            select_fields=("id", "role", "account_status", "customer_id"),
             filters={"id": f"eq.{user_id}"},
             limit=1,
         )
@@ -169,17 +169,21 @@ class SupabaseProfileStore:
             )
 
         row = rows[0]
-        if set(row) != {"id", "role", "account_status"}:
+        allowed_keys = {"id", "role", "account_status", "customer_id"}
+        required_keys = {"id", "role", "account_status"}
+        if not required_keys.issubset(row) or not set(row).issubset(allowed_keys):
             raise AppError(
                 "Database returned an invalid profile record.",
                 status_code=502,
                 error_code="invalid_profile_record",
             )
         try:
+            raw_customer_id = row.get("customer_id")
             profile = UserProfileRecord(
                 user_id=UUID(str(row["id"])),
                 role=row["role"],
                 account_status=row["account_status"],
+                customer_id=str(raw_customer_id) if raw_customer_id is not None else None,
             )
             normalized_role = DashboardRole(profile.role.lower()).value
         except (KeyError, TypeError, ValueError, ValidationError) as exc:

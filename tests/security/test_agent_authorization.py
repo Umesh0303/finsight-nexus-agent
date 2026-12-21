@@ -46,30 +46,12 @@ def _identity(role: DashboardRole, scope: DataScope) -> IdentityContext:
             DataScope.ADMIN_SCOPE,
         ),
         (DashboardRole.ADMIN, DataScope.ADMIN_SCOPE, AgentName.ATLAS, True, DataScope.ADMIN_SCOPE),
-        # Risk Analyst: NEXUS, FINN (risk_scope), SHERLOCK; ATLAS denied
-        (
-            DashboardRole.RISK_ANALYST,
-            DataScope.RISK_SCOPE,
-            AgentName.NEXUS,
-            True,
-            DataScope.RISK_SCOPE,
-        ),
-        (
-            DashboardRole.RISK_ANALYST,
-            DataScope.RISK_SCOPE,
-            AgentName.FINN,
-            True,
-            DataScope.RISK_SCOPE,
-        ),
-        (
-            DashboardRole.RISK_ANALYST,
-            DataScope.RISK_SCOPE,
-            AgentName.SHERLOCK,
-            True,
-            DataScope.RISK_SCOPE,
-        ),
+        # Risk Analyst: Phase 16.10 denies all agents/financial tables
+        (DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE, AgentName.NEXUS, False, None),
+        (DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE, AgentName.FINN, False, None),
+        (DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE, AgentName.SHERLOCK, False, None),
         (DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE, AgentName.ATLAS, False, None),
-        # Business Analyst: NEXUS, FINN (business_scope), ATLAS; SHERLOCK denied
+        # Business Analyst: NEXUS, ATLAS; FINN and SHERLOCK denied
         (
             DashboardRole.BUSINESS_ANALYST,
             DataScope.BUSINESS_SCOPE,
@@ -77,13 +59,7 @@ def _identity(role: DashboardRole, scope: DataScope) -> IdentityContext:
             True,
             DataScope.BUSINESS_SCOPE,
         ),
-        (
-            DashboardRole.BUSINESS_ANALYST,
-            DataScope.BUSINESS_SCOPE,
-            AgentName.FINN,
-            True,
-            DataScope.BUSINESS_SCOPE,
-        ),
+        (DashboardRole.BUSINESS_ANALYST, DataScope.BUSINESS_SCOPE, AgentName.FINN, False, None),
         (
             DashboardRole.BUSINESS_ANALYST,
             DataScope.BUSINESS_SCOPE,

@@ -71,7 +71,7 @@ def _setup_app() -> tuple[Any, UUID, UUID, UUID]:
                 return UserProfileRecord(user_id=user_id, role="admin", account_status="active")
             if user_id in {risk_a, risk_b}:
                 return UserProfileRecord(
-                    user_id=user_id, role="risk_analyst", account_status="active"
+                    user_id=user_id, role="business_analyst", account_status="active"
                 )
             return None
 
@@ -92,7 +92,7 @@ async def test_audit_cross_user_isolation_and_admin_visibility() -> None:
             "/api/v1/agent/tasks",
             json={
                 "query": "Compare merchant revenue and fraud alerts",
-                "metadata": {"role": "admin", "selected_agents": ["atlas"]},
+                "metadata": {"role": "admin", "selected_agents": ["sherlock"]},
             },
             headers={"Authorization": f"Bearer {_mint(risk_a)}"},
         )
@@ -118,7 +118,7 @@ async def test_audit_cross_user_isolation_and_admin_visibility() -> None:
             headers={"Authorization": f"Bearer {_mint(admin_id)}"},
         )
         assert r_admin.status_code == 200
-        assert "atlas" not in r_admin.json()["selected_agents"]
+        assert "sherlock" not in r_admin.json()["selected_agents"]
 
 
 # 3 & 4. Concurrent graph execution & Checkpoint isolation
@@ -126,12 +126,12 @@ async def test_audit_concurrent_graph_tasks_are_isolated() -> None:
     engine = PermissionEngine(audit_service=AuditService())
     orch = NexusOrchestrator(permission_engine=engine)
 
-    risk_id = IdentityContext(
+    admin_id = IdentityContext(
         user_id=uuid4(),
-        role=DashboardRole.RISK_ANALYST,
+        role=DashboardRole.ADMIN,
         account_status="active",
-        request_id="req-risk",
-        authorized_scope=DataScope.RISK_SCOPE,
+        request_id="req-admin",
+        authorized_scope=DataScope.ADMIN_SCOPE,
     )
     biz_id = IdentityContext(
         user_id=uuid4(),
@@ -145,7 +145,7 @@ async def test_audit_concurrent_graph_tasks_are_isolated() -> None:
     res1, res2 = await asyncio.gather(
         orch.run_task(
             task_id=t1,
-            identity=risk_id,
+            identity=admin_id,
             query="Check fraud alerts and merchant revenue",
         ),
         orch.run_task(
@@ -156,7 +156,7 @@ async def test_audit_concurrent_graph_tasks_are_isolated() -> None:
     )
     assert res1[0] == TaskStatus.COMPLETED and res1[1] is not None
     assert res2[0] == TaskStatus.COMPLETED and res2[1] is not None
-    assert res1[1].selected_agents == [AgentName.SHERLOCK]
+    assert set(res1[1].selected_agents) == {AgentName.SHERLOCK, AgentName.ATLAS}
     assert res2[1].selected_agents == [AgentName.ATLAS]
     assert res1[2] is not None and res1[2].task_id == t1
     assert res2[2] is not None and res2[2].task_id == t2
@@ -485,17 +485,17 @@ async def test_remediation_task_cancellation_api_and_audit_events() -> None:
         )
         assert r_unknown.status_code == 404
 
-        # Risk A submits task
+        # Owner (admin) submits task
         r_sub = await client.post(
             "/api/v1/agent/tasks",
             json={"query": "Investigate fraud alerts"},
-            headers={"Authorization": f"Bearer {_mint(risk_a)}"},
+            headers={"Authorization": f"Bearer {_mint(admin_id)}"},
         )
         assert r_sub.status_code == 202
         task_id = r_sub.json()["request_id"]
         await asyncio.sleep(0.03)
 
-        # Risk B cannot cancel Risk A's task -> 404
+        # Non-owner cannot cancel admin's task -> 404
         r_other = await client.post(
             f"/api/v1/agent/tasks/{task_id}/cancel",
             headers={"Authorization": f"Bearer {_mint(risk_b)}"},
@@ -505,7 +505,7 @@ async def test_remediation_task_cancellation_api_and_audit_events() -> None:
         # Owner cancels task -> 200 cancelled
         r_cancel = await client.post(
             f"/api/v1/agent/tasks/{task_id}/cancel",
-            headers={"Authorization": f"Bearer {_mint(risk_a)}"},
+            headers={"Authorization": f"Bearer {_mint(admin_id)}"},
         )
         assert r_cancel.status_code == 200
         assert r_cancel.json()["status"] == "cancelled"
@@ -513,17 +513,17 @@ async def test_remediation_task_cancellation_api_and_audit_events() -> None:
         # Repeated cancellation is idempotent -> 200 cancelled
         r_repeat = await client.post(
             f"/api/v1/agent/tasks/{task_id}/cancel",
-            headers={"Authorization": f"Bearer {_mint(risk_a)}"},
+            headers={"Authorization": f"Bearer {_mint(admin_id)}"},
         )
         assert r_repeat.status_code == 200
         assert r_repeat.json()["status"] == "cancelled"
         assert UUID(task_id) not in app.state.active_tasks
 
-        # Admin can cancel Risk A's second task
+        # Admin can cancel second task
         r_sub2 = await client.post(
             "/api/v1/agent/tasks",
             json={"query": "Investigate fraud alerts"},
-            headers={"Authorization": f"Bearer {_mint(risk_a)}"},
+            headers={"Authorization": f"Bearer {_mint(admin_id)}"},
         )
         task_id_2 = r_sub2.json()["request_id"]
         await asyncio.sleep(0.03)
@@ -535,20 +535,20 @@ async def test_remediation_task_cancellation_api_and_audit_events() -> None:
         assert r_admin_cancel.json()["status"] == "cancelled"
 
         # Completed task cannot be cancelled -> 409 Conflict
-        fast_app, _, fast_user, _ = _setup_app()
+        fast_app, fast_admin, _, _ = _setup_app()
         async with AsyncClient(
             transport=ASGITransport(app=fast_app), base_url="http://test"
         ) as fast_client:
             r_fast = await fast_client.post(
                 "/api/v1/agent/tasks",
                 json={"query": "Investigate fraud alerts"},
-                headers={"Authorization": f"Bearer {_mint(fast_user)}"},
+                headers={"Authorization": f"Bearer {_mint(fast_admin)}"},
             )
             fast_id = r_fast.json()["request_id"]
             await asyncio.sleep(0.15)
             r_cancel_done = await fast_client.post(
                 f"/api/v1/agent/tasks/{fast_id}/cancel",
-                headers={"Authorization": f"Bearer {_mint(fast_user)}"},
+                headers={"Authorization": f"Bearer {_mint(fast_admin)}"},
             )
             assert r_cancel_done.status_code == 409
             assert r_cancel_done.json()["error_code"] == "task_already_finished"

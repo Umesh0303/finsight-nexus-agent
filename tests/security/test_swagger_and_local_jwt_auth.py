@@ -176,7 +176,7 @@ async def test_valid_authorized_identity_succeeds_and_unauthorized_role_denied()
         settings,
         {
             analyst_id: UserProfileRecord(
-                user_id=analyst_id, role="risk_analyst", account_status="active"
+                user_id=analyst_id, role="business_analyst", account_status="active"
             ),
             customer_id: UserProfileRecord(
                 user_id=customer_id, role="customer", account_status="active"

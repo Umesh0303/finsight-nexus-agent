@@ -46,31 +46,37 @@ async def test_finn_permitted_data_and_business_scope_masking() -> None:
         tool_registry={"get_customer_financial_profile": _fake_profile_fetcher},
     )
 
-    identity = _make_identity(DashboardRole.BUSINESS_ANALYST, DataScope.BUSINESS_SCOPE)
-    agent_ctx = await engine.authorize_agent(identity=identity, agent=AgentName.FINN)
+    biz = _make_identity(DashboardRole.BUSINESS_ANALYST, DataScope.BUSINESS_SCOPE)
+    with pytest.raises(AuthorizationError):
+        await engine.authorize_agent(identity=biz, agent=AgentName.FINN)
+
+    admin = _make_identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
+    agent_ctx = await engine.authorize_agent(identity=admin, agent=AgentName.FINN)
     rows = await gateway.invoke(
-        identity=identity,
+        identity=admin,
         agent_ctx=agent_ctx,
         data_request=CustomerDataRequest(
             tool_name="get_customer_financial_profile",
             operation=ToolOperation.ANALYZE,
             customer_ids=(cust_id,),
             requested_fields=("customer_id", "segment"),
-            purpose="Cohort spending summary",
+            purpose="Admin profile summary",
             scoped_customer_ids=(cust_id,),
         ),
     )
     assert len(rows) == 1
     assert rows[0]["segment"] == "mass_affluent"
-    # customer_id is masked in business_scope and risk_tier was not returned
-    assert rows[0]["customer_id"].startswith("****")
-    assert "risk_tier" not in rows[0]
+    assert rows[0]["customer_id"] == str(cust_id)
 
 
 async def test_sherlock_permitted_investigation_data() -> None:
     engine = PermissionEngine(audit_service=AuditService())
     cust_id = uuid4()
-    identity = _make_identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
+    risk = _make_identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
+    with pytest.raises(AuthorizationError):
+        await engine.authorize_agent(identity=risk, agent=AgentName.SHERLOCK)
+
+    identity = _make_identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
     agent_ctx = await engine.authorize_agent(identity=identity, agent=AgentName.SHERLOCK)
 
     decision = await engine.authorize_data_request(
@@ -111,7 +117,7 @@ async def test_cross_customer_access_is_denied() -> None:
     engine = PermissionEngine(audit_service=AuditService())
     allowed_customer = uuid4()
     other_customer = uuid4()
-    identity = _make_identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
+    identity = _make_identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
     agent_ctx = await engine.authorize_agent(identity=identity, agent=AgentName.SHERLOCK)
 
     with pytest.raises(AuthorizationError) as exc_info:
@@ -132,29 +138,22 @@ async def test_cross_customer_access_is_denied() -> None:
 
 async def test_non_admin_customer_access_requires_resolved_server_scope() -> None:
     engine = PermissionEngine(audit_service=AuditService())
-    customer_id = uuid4()
-    identity = _make_identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
-    agent_ctx = await engine.authorize_agent(identity=identity, agent=AgentName.SHERLOCK)
-
-    with pytest.raises(AuthorizationError) as exc_info:
-        await engine.authorize_data_request(
-            identity=identity,
-            agent_ctx=agent_ctx,
-            data_request=CustomerDataRequest(
-                tool_name="get_fraud_alerts",
-                operation=ToolOperation.INVESTIGATE,
-                customer_ids=(customer_id,),
-                requested_fields=("alert_id", "severity"),
-                purpose="Unscoped customer lookup",
-            ),
-        )
-
-    assert exc_info.value.error_code == "customer_scope_not_resolved"
+    for role, scope in (
+        (DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE),
+        (DashboardRole.BUSINESS_ANALYST, DataScope.BUSINESS_SCOPE),
+        (DashboardRole.CUSTOMER, DataScope.NONE),
+        (DashboardRole.UNASSIGNED, DataScope.NONE),
+    ):
+        with pytest.raises(AuthorizationError):
+            await engine.authorize_agent(
+                identity=_make_identity(role, scope),
+                agent=AgentName.SHERLOCK,
+            )
 
 
 async def test_unauthorized_field_request_is_denied() -> None:
     engine = PermissionEngine(audit_service=AuditService())
-    identity = _make_identity(DashboardRole.BUSINESS_ANALYST, DataScope.BUSINESS_SCOPE)
+    identity = _make_identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
     agent_ctx = await engine.authorize_agent(identity=identity, agent=AgentName.FINN)
     customer_id = uuid4()
 
@@ -166,8 +165,8 @@ async def test_unauthorized_field_request_is_denied() -> None:
                 tool_name="get_customer_financial_profile",
                 operation=ToolOperation.READ,
                 customer_ids=(customer_id,),
-                requested_fields=("customer_id", "risk_tier"),
-                purpose="Attempt to read restricted risk field",
+                requested_fields=("customer_id", "raw_ssn_secret"),
+                purpose="Attempt to read restricted field",
                 scoped_customer_ids=(customer_id,),
             ),
         )

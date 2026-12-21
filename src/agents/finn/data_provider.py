@@ -202,9 +202,22 @@ class GatewayFinancialDataProvider:
         customer_ids: tuple[UUID, ...],
         scoped_customer_ids: tuple[UUID, ...] | None = None,
     ) -> list[dict[str, Any]]:
-        fields = _ACCOUNT_FIELDS_BY_SCOPE.get(
-            agent_ctx.effective_scope, ("account_type", "balance", "currency")
-        )
+        if self._is_mock:
+            fields = _ACCOUNT_FIELDS_BY_SCOPE.get(
+                agent_ctx.effective_scope, ("account_type", "balance", "currency")
+            )
+        elif agent_ctx.effective_scope == DataScope.BUSINESS_SCOPE:
+            fields = ("account_type", "currency", "status")
+        else:
+            fields = (
+                "account_id",
+                "customer_id",
+                "account_type",
+                "branch_city",
+                "open_date",
+                "currency",
+                "status",
+            )
         return await self._gateway.invoke(
             identity=identity,
             agent_ctx=agent_ctx,

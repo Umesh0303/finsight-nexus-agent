@@ -46,8 +46,8 @@ _NOW = datetime.now(UTC)
 
 
 def _identity(
-    role: DashboardRole = DashboardRole.RISK_ANALYST,
-    scope: DataScope = DataScope.RISK_SCOPE,
+    role: DashboardRole = DashboardRole.ADMIN,
+    scope: DataScope = DataScope.ADMIN_SCOPE,
 ) -> IdentityContext:
     return IdentityContext(
         user_id=uuid4(),
@@ -88,7 +88,7 @@ class TestStep8NexusEndToEndIntegration:
         )
         orchestrator = NexusOrchestrator(permission_engine=perm_engine)
 
-        requester = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
+        requester = _identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
         approver = _identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
         task_id = uuid4()
         agg = AggregatedTaskResult(
@@ -208,10 +208,10 @@ class TestStep8NexusEndToEndIntegration:
             assert len(resp_list.json()) == 1
             assert resp_list.json()[0]["execution"]["status"] == ExecutionStatus.COMPLETED.value
 
-            # A different same-scope user cannot list the requester's actions.
+            # A different non-owner user cannot list the requester's actions.
             current_actor["identity"] = _identity(
-                DashboardRole.RISK_ANALYST,
-                DataScope.RISK_SCOPE,
+                DashboardRole.BUSINESS_ANALYST,
+                DataScope.BUSINESS_SCOPE,
             )
             resp_peer = await client.get(f"/api/v1/agent/tasks/{task_id}/actions")
             assert resp_peer.status_code == 404
@@ -227,7 +227,7 @@ class TestStep8NexusEndToEndIntegration:
         audit_svc = AuditService(repository=audit_repo)
         perm_engine = PermissionEngine(audit_service=audit_svc)
         orchestrator = NexusOrchestrator(permission_engine=perm_engine)
-        requester = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
+        requester = _identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
         task_id = uuid4()
         agg = AggregatedTaskResult(
             task_id=task_id,

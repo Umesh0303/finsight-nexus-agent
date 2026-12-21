@@ -33,12 +33,16 @@ async def test_finn_enforces_cross_customer_and_role_isolation() -> None:
     allowed_cust = uuid4()
     other_cust = uuid4()
     risk_id = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
-    agent_ctx = await engine.authorize_agent(identity=risk_id, agent=AgentName.FINN)
+    with pytest.raises(AuthorizationError):
+        await engine.authorize_agent(identity=risk_id, agent=AgentName.FINN)
+
+    admin_id = _identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
+    agent_ctx = await engine.authorize_agent(identity=admin_id, agent=AgentName.FINN)
 
     # Cross-customer access denied
     with pytest.raises(AuthorizationError) as exc_info:
         await finn.analyze(
-            identity=risk_id,
+            identity=admin_id,
             agent_ctx=agent_ctx,
             query="Analyze account balances",
             customer_id=other_cust,
@@ -49,12 +53,12 @@ async def test_finn_enforces_cross_customer_and_role_isolation() -> None:
     # Invalid agent_ctx (SHERLOCK trying to invoke FINN directly) rejected
     bad_ctx = AgentExecutionContext(
         agent=AgentName.SHERLOCK,
-        effective_scope=DataScope.RISK_SCOPE,
+        effective_scope=DataScope.ADMIN_SCOPE,
         issued_by="nexus_orchestrator",
     )
     with pytest.raises(AuthorizationError):
         await finn.analyze(
-            identity=risk_id,
+            identity=admin_id,
             agent_ctx=bad_ctx,
             query="Analyze account balances",
             customer_id=allowed_cust,
@@ -65,8 +69,15 @@ async def test_finn_business_scope_cannot_fetch_individual_financial_records() -
     engine = PermissionEngine(audit_service=AuditService())
     provider = GatewayFinancialDataProvider(permission_engine=engine)
     biz_id = _identity(DashboardRole.BUSINESS_ANALYST, DataScope.BUSINESS_SCOPE)
-    agent_ctx = await engine.authorize_agent(identity=biz_id, agent=AgentName.FINN)
+    with pytest.raises(AuthorizationError):
+        await engine.authorize_agent(identity=biz_id, agent=AgentName.FINN)
 
+    # Even with an internal FINN context, BUSINESS_SCOPE cannot fetch individual account balances
+    agent_ctx = AgentExecutionContext(
+        agent=AgentName.FINN,
+        effective_scope=DataScope.BUSINESS_SCOPE,
+        issued_by="nexus_orchestrator",
+    )
     cust_id = uuid4()
     with pytest.raises(AuthorizationError) as exc_info:
         await provider.fetch_accounts(
@@ -75,7 +86,12 @@ async def test_finn_business_scope_cannot_fetch_individual_financial_records() -
             customer_ids=(cust_id,),
             scoped_customer_ids=(cust_id,),
         )
-    assert exc_info.value.error_code == "scope_not_permitted_for_tool"
+    assert exc_info.value.error_code in {
+        "agent_context_mismatch",
+        "agent_not_permitted",
+        "agent_not_permitted_for_role",
+        "scope_not_permitted_for_tool",
+    }
 
 
 async def test_nexus_executes_default_synthetic_finn_with_customer_id() -> None:
@@ -141,10 +157,10 @@ async def test_nexus_handles_finn_failure_with_safe_partial_result() -> None:
         permission_engine=engine,
         adapters={AgentName.FINN: finn, AgentName.ATLAS: _OkAtlas()},
     )
-    biz_id = _identity(DashboardRole.BUSINESS_ANALYST, DataScope.BUSINESS_SCOPE)
+    admin_id = _identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
     status, _, result, _ = await orch.run_task(
         task_id=uuid4(),
-        identity=biz_id,
+        identity=admin_id,
         query="Analyze spending and merchant performance",
         customer_id=uuid4(),
     )

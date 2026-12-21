@@ -42,8 +42,8 @@ _NOW = datetime(2026, 12, 13, 17, 0, 0, tzinfo=UTC)
 
 
 def _identity(
-    role: DashboardRole = DashboardRole.RISK_ANALYST,
-    scope: DataScope = DataScope.RISK_SCOPE,
+    role: DashboardRole = DashboardRole.ADMIN,
+    scope: DataScope = DataScope.ADMIN_SCOPE,
     account_status: str = "active",
 ) -> IdentityContext:
     return IdentityContext(
@@ -146,7 +146,7 @@ class TestControlledActionExecutionEngine:
 
     @pytest.mark.asyncio
     async def test_requires_approval_and_blocks_expired_and_unauthorized_executors(self) -> None:
-        req_user = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
+        req_user = _identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
         approver = _identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
         prop = _proposal(identity=req_user)
         await self.approval_engine.create_approval_request(
@@ -212,8 +212,8 @@ class TestControlledActionExecutionEngine:
 
     @pytest.mark.asyncio
     async def test_concurrent_execution_idempotent_single_adapter_call(self) -> None:
-        req_user = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
-        approver = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
+        req_user = _identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
+        approver = _identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
         prop = _proposal(identity=req_user, idem_key="idem-step6-conc")
         await self.approval_engine.create_approval_request(
             proposal=prop, identity=req_user, now=_NOW
@@ -253,7 +253,7 @@ class TestControlledActionExecutionEngine:
 
     @pytest.mark.asyncio
     async def test_adapter_failure_records_failed_outcome(self) -> None:
-        req_user = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
+        req_user = _identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
         approver = _identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
         prop = _proposal(identity=req_user, idem_key="idem-step6-fail")
         await self.approval_engine.create_approval_request(
@@ -291,7 +291,7 @@ class TestControlledActionExecutionEngine:
 
     @pytest.mark.asyncio
     async def test_requester_revalidation_fail_closed_cases(self) -> None:
-        req_user = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
+        req_user = _identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
         approver = _identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
         prop = _proposal(identity=req_user, idem_key="idem-step6-req-check")
         await self.approval_engine.create_approval_request(
@@ -321,12 +321,12 @@ class TestControlledActionExecutionEngine:
         assert exc_missing.value.status_code == 403
 
         # Substituted user_id fails closed
-        other_risk = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
+        other_admin = _identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
         with pytest.raises(ExecutionEngineError) as exc_sub:
             await self.exec_engine.execute_approved_action(
                 action_id=prop.action_id,
                 executor_identity=approver,
-                requester_identity=other_risk,
+                requester_identity=other_admin,
                 now=_NOW + timedelta(minutes=2),
             )
         assert exc_sub.value.reason_code == "requester_identity_mismatch"
@@ -334,10 +334,10 @@ class TestControlledActionExecutionEngine:
         # Inactive requester fails closed
         inactive_req = IdentityContext(
             user_id=req_user.user_id,
-            role=DashboardRole.RISK_ANALYST,
+            role=DashboardRole.ADMIN,
             account_status="suspended",
             request_id="req-inactive",
-            authorized_scope=DataScope.RISK_SCOPE,
+            authorized_scope=DataScope.ADMIN_SCOPE,
         )
         with pytest.raises(ExecutionEngineError) as exc_inactive:
             await self.exec_engine.execute_approved_action(
@@ -368,7 +368,7 @@ class TestControlledActionExecutionEngine:
         # Changed scope fails closed
         changed_scope = IdentityContext(
             user_id=req_user.user_id,
-            role=DashboardRole.RISK_ANALYST,
+            role=DashboardRole.ADMIN,
             account_status="active",
             request_id="req-scope-changed",
             authorized_scope=DataScope.BUSINESS_SCOPE,
@@ -422,7 +422,7 @@ class TestControlledActionExecutionEngine:
 
     @pytest.mark.asyncio
     async def test_post_execution_verification_persistence_and_failure_mode(self) -> None:
-        req_user = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
+        req_user = _identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
         approver = _identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
         prop = _proposal(identity=req_user, idem_key="idem-step6-verify-persist")
         await self.approval_engine.create_approval_request(
@@ -524,7 +524,7 @@ class TestControlledActionExecutionEngine:
 
     @pytest.mark.asyncio
     async def test_denial_audit_resilience_and_bounded_lock_cleanup(self) -> None:
-        req_user = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
+        req_user = _identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
         approver = _identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
 
         # Denial audit emitted for missing requester

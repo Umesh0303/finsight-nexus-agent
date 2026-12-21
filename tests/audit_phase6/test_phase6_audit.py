@@ -219,16 +219,16 @@ async def test_audit_atlas_failure_does_not_corrupt_finn() -> None:
         adapters={AgentName.FINN: _OkFinn(), AgentName.ATLAS: atlas},
         timeout_seconds=0.05,
     )
-    biz_id = IdentityContext(
+    admin_id = IdentityContext(
         user_id=uuid4(),
-        role=DashboardRole.BUSINESS_ANALYST,
+        role=DashboardRole.ADMIN,
         account_status="active",
         request_id="req-p6-audit",
-        authorized_scope=DataScope.BUSINESS_SCOPE,
+        authorized_scope=DataScope.ADMIN_SCOPE,
     )
     status, _, result, _ = await orch.run_task(
         task_id=uuid4(),
-        identity=biz_id,
+        identity=admin_id,
         query="Analyze spending and merchant performance",
         customer_id=uuid4(),
     )

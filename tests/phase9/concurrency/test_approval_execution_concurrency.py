@@ -41,8 +41,8 @@ _NOW = datetime(2026, 12, 13, 21, 0, 0, tzinfo=UTC)
 
 
 def _identity(
-    role: DashboardRole = DashboardRole.RISK_ANALYST,
-    scope: DataScope = DataScope.RISK_SCOPE,
+    role: DashboardRole = DashboardRole.ADMIN,
+    scope: DataScope = DataScope.ADMIN_SCOPE,
     account_status: str = "active",
 ) -> IdentityContext:
     return IdentityContext(

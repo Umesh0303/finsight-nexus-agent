@@ -384,13 +384,27 @@ class AnomalyDetector:
                         )
                     )
 
-        # 5. Existing fraud alerts correlation
+        # 5. Existing fraud alerts correlation (supports actual public.fraud_alerts & fixtures)
         for idx, alert in enumerate(alerts):
             alert_id = str(alert.get("alert_id") or f"alert-{idx}")
-            ind_type = str(alert.get("indicator_type") or "alert_signal")
-            sev_raw = str(alert.get("severity") or "medium").lower()
-            sev = sev_raw if sev_raw in {"low", "medium", "high"} else "medium"
+            ind_type = str(
+                alert.get("fraud_type")
+                or alert.get("rule_triggered")
+                or alert.get("indicator_type")
+                or "alert_signal"
+            )
+            sev_raw = str(alert.get("severity") or "").lower()
+            if sev_raw not in {"low", "medium", "high"}:
+                loss_val = alert.get("loss_amount_inr")
+                try:
+                    sev_raw = (
+                        "high" if loss_val is not None and float(loss_val) >= 50000 else "medium"
+                    )
+                except (TypeError, ValueError):
+                    sev_raw = "medium"
+            sev = sev_raw
             tx_ref = alert.get("transaction_id")
+            alert_status = alert.get("alert_status") or alert.get("status") or "open"
             related = [str(tx_ref)] if tx_ref else []
             signals.append(
                 DetectedSignal(
@@ -398,7 +412,8 @@ class AnomalyDetector:
                     indicator_type=f"alert:{ind_type}",
                     severity=sev,
                     description=(
-                        f"Existing fraud alert '{alert_id}' ({ind_type}, severity={sev}) "
+                        f"Existing fraud alert '{alert_id}' ({ind_type}, "
+                        f"status={alert_status}, severity={sev}) "
                         "requires investigative verification (not proof of fraud)."
                     ),
                     evidence_refs=[f"sherlock://{data_source}/alert/{alert_id}"],

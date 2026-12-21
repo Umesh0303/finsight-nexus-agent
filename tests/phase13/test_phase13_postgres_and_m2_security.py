@@ -79,7 +79,7 @@ async def test_unit_of_work_commits_rolls_back_and_sets_local_actor_context() ->
     assert conn.rolled_back == 0
     assert any("set_config('nexus.actor_user_id'" in q for q, _ in conn.executed)
     assert any(
-        params == (str(uid), "risk_analyst", "risk_scope", "false")
+        params == (str(uid), "risk_analyst", "risk_scope", "", "false")
         for _, params in conn.executed
     )
 

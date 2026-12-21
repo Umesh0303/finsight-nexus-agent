@@ -32,7 +32,11 @@ class TestRateLimitingHardening:
             settings=rl_settings,
             jwt_verifier=SupabaseJWTVerifier(rl_settings),
             profile_store=InMemoryProfileStore(
-                {uid: UserProfileRecord(user_id=uid, role="risk_analyst", account_status="active")}
+                {
+                    uid: UserProfileRecord(
+                        user_id=uid, role="business_analyst", account_status="active"
+                    )
+                }
             ),
             audit_service=app.state.audit_service,
         )

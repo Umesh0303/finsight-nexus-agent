@@ -114,10 +114,10 @@ class TestDeterministicRiskPolicyEvaluator:
                 RiskTier.TIER_1_LOW,
                 AgentName.FINN,
                 ResourceType.FINANCIAL_REPORT,
-                DashboardRole.BUSINESS_ANALYST,
-                DataScope.BUSINESS_SCOPE,
+                DashboardRole.ADMIN,
+                DataScope.ADMIN_SCOPE,
                 24,
-                frozenset({DashboardRole.ADMIN, DashboardRole.BUSINESS_ANALYST}),
+                frozenset({DashboardRole.ADMIN}),
             ),
             (
                 ActionType.GENERATE_BUSINESS_REPORT,
@@ -134,30 +134,30 @@ class TestDeterministicRiskPolicyEvaluator:
                 RiskTier.TIER_2_SENSITIVE,
                 AgentName.SHERLOCK,
                 ResourceType.TRANSACTION,
-                DashboardRole.RISK_ANALYST,
-                DataScope.RISK_SCOPE,
+                DashboardRole.ADMIN,
+                DataScope.ADMIN_SCOPE,
                 12,
-                frozenset({DashboardRole.ADMIN, DashboardRole.RISK_ANALYST}),
+                frozenset({DashboardRole.ADMIN}),
             ),
             (
                 ActionType.CREATE_FRAUD_CASE,
                 RiskTier.TIER_2_SENSITIVE,
                 AgentName.SHERLOCK,
                 ResourceType.FRAUD_CASE,
-                DashboardRole.RISK_ANALYST,
-                DataScope.RISK_SCOPE,
+                DashboardRole.ADMIN,
+                DataScope.ADMIN_SCOPE,
                 12,
-                frozenset({DashboardRole.ADMIN, DashboardRole.RISK_ANALYST}),
+                frozenset({DashboardRole.ADMIN}),
             ),
             (
                 ActionType.ESCALATE_ACCOUNT_REVIEW,
                 RiskTier.TIER_2_SENSITIVE,
                 AgentName.SHERLOCK,
                 ResourceType.ACCOUNT,
-                DashboardRole.RISK_ANALYST,
-                DataScope.RISK_SCOPE,
+                DashboardRole.ADMIN,
+                DataScope.ADMIN_SCOPE,
                 4,
-                frozenset({DashboardRole.ADMIN, DashboardRole.RISK_ANALYST}),
+                frozenset({DashboardRole.ADMIN}),
             ),
         ],
     )
@@ -319,7 +319,7 @@ class TestDeterministicRiskPolicyEvaluator:
             assert res.rejection_reasons[0].code == "unauthorized_identity"
 
     def test_self_approval_and_unauthorized_approver_role_rejected(self) -> None:
-        ident = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
+        ident = _identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
         prop = _proposal(identity=ident)
 
         # Self-approval prohibited
@@ -384,7 +384,7 @@ class TestDeterministicRiskPolicyEvaluator:
         assert res_unk.status == PolicyEvaluationStatus.INVALID_PROPOSAL
 
     def test_tampered_risk_tier_hash_scope_requester_expired_and_mock_provenance(self) -> None:
-        ident = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
+        ident = _identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
         prop = _proposal(identity=ident)
 
         # Catalog risk-tier tampering
@@ -474,7 +474,7 @@ class TestDeterministicRiskPolicyEvaluator:
         assert res_conflict.rejection_reasons[0].code == "conflicting_idempotency_key"
 
     def test_deterministic_repeatability_and_permission_engine_audit(self) -> None:
-        ident = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
+        ident = _identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
         prop = _proposal(identity=ident)
         req = PolicyEvaluationRequest(proposal=prop, identity=ident, evaluated_at=_NOW)
         r1 = self.evaluator.evaluate(req)
@@ -486,7 +486,7 @@ class TestDeterministicRiskPolicyEvaluator:
         audit_repo = InMemoryAuditRepository()
         perm_engine = PermissionEngine(audit_service=AuditService(repository=audit_repo))
         evaluator = DeterministicRiskPolicyEvaluator(permission_engine=perm_engine)
-        ident = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
+        ident = _identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
         prop = _proposal(identity=ident)
         res = await evaluator.evaluate_with_permission_engine(
             PolicyEvaluationRequest(proposal=prop, identity=ident, evaluated_at=_NOW)
@@ -598,24 +598,28 @@ class TestStep4RemediationHardening:
             "include_sections": ["cash_flow"],
         }
 
-        # risk_scope proposal: business_analyst approver DENIED; admin & risk_analyst ALLOWED
-        risk_ident = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
-        risk_prop = _proposal(
-            identity=risk_ident,
-            action_type=ActionType.GENERATE_FINANCIAL_REPORT,
+        # business_scope ATLAS proposal: risk_analyst DENIED; admin & business_analyst ALLOWED
+        biz_ident = _identity(DashboardRole.BUSINESS_ANALYST, DataScope.BUSINESS_SCOPE)
+        biz_prop = _proposal(
+            identity=biz_ident,
+            action_type=ActionType.GENERATE_BUSINESS_REPORT,
             risk_tier=RiskTier.TIER_1_LOW,
-            source_agent=AgentName.FINN,
-            resource_type=ResourceType.FINANCIAL_REPORT,
-            resource_id="fin-risk-1",
-            params=fin_params,
+            source_agent=AgentName.ATLAS,
+            resource_type=ResourceType.BUSINESS_REPORT,
+            resource_id="biz-rep-1",
+            params={
+                "report_scope": "merchant",
+                "period_label": "2026-12",
+                "include_sections": ["revenue"],
+            },
             ttl_hours=24,
         )
         res_cross = self.evaluator.evaluate(
             PolicyEvaluationRequest(
-                proposal=risk_prop,
-                identity=risk_ident,
+                proposal=biz_prop,
+                identity=biz_ident,
                 proposed_approver_id=uuid4(),
-                proposed_approver_role=DashboardRole.BUSINESS_ANALYST,
+                proposed_approver_role=DashboardRole.RISK_ANALYST,
                 evaluated_at=_NOW,
             )
         )
@@ -624,16 +628,16 @@ class TestStep4RemediationHardening:
 
         res_same = self.evaluator.evaluate(
             PolicyEvaluationRequest(
-                proposal=risk_prop,
-                identity=risk_ident,
+                proposal=biz_prop,
+                identity=biz_ident,
                 proposed_approver_id=uuid4(),
-                proposed_approver_role=DashboardRole.RISK_ANALYST,
+                proposed_approver_role=DashboardRole.BUSINESS_ANALYST,
                 evaluated_at=_NOW,
             )
         )
         assert res_same.status == PolicyEvaluationStatus.APPROVAL_REQUIRED
         assert res_same.eligible_approver_roles == frozenset(
-            {DashboardRole.ADMIN, DashboardRole.RISK_ANALYST}
+            {DashboardRole.ADMIN, DashboardRole.BUSINESS_ANALYST}
         )
 
         # business_scope proposal: risk_analyst approver must be DENIED
@@ -704,7 +708,7 @@ class TestStep4RemediationHardening:
             async def authorize_agent(self, **kwargs: Any) -> Any:
                 raise RuntimeError("unexpected programming bug")
 
-        ident = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
+        ident = _identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
         prop = _proposal(identity=ident)
 
         deny_eval = DeterministicRiskPolicyEvaluator(

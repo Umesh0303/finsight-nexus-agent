@@ -1,6 +1,7 @@
 """Approved schema-bound tool gateway enforcing PermissionEngine on every call."""
 
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from typing import Any
 from uuid import UUID
 
@@ -9,6 +10,15 @@ from src.permissions.controller import PermissionEngine
 from src.permissions.models import AgentExecutionContext, CustomerDataRequest
 
 ToolFetcher = Callable[[tuple[UUID, ...], tuple[str, ...]], Awaitable[list[dict[str, Any]]]]
+
+_ACTIVE_GATEWAY_IDENTITY: ContextVar[IdentityContext | None] = ContextVar(
+    "active_gateway_identity", default=None
+)
+
+
+def get_active_gateway_identity() -> IdentityContext | None:
+    """Return the coroutine-local verified IdentityContext bound by ApprovedToolGateway."""
+    return _ACTIVE_GATEWAY_IDENTITY.get()
 
 
 class ApprovedToolGateway:
@@ -41,9 +51,13 @@ class ApprovedToolGateway:
             )
             return []
 
-        return await self._permission_engine.execute_authorized(
-            identity=identity,
-            agent_ctx=agent_ctx,
-            data_request=data_request,
-            fetcher=fetcher,
-        )
+        token = _ACTIVE_GATEWAY_IDENTITY.set(identity)
+        try:
+            return await self._permission_engine.execute_authorized(
+                identity=identity,
+                agent_ctx=agent_ctx,
+                data_request=data_request,
+                fetcher=fetcher,
+            )
+        finally:
+            _ACTIVE_GATEWAY_IDENTITY.reset(token)

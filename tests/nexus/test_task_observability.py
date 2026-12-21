@@ -96,7 +96,7 @@ def test_unauthorized_user_cannot_access_other_users_task_or_events() -> None:
     owner_id = uuid4()
     other_id = uuid4()
     stub_auth = _StubIdentityService(
-        _identity(user_id=owner_id, role=DashboardRole.RISK_ANALYST)
+        _identity(user_id=owner_id, role=DashboardRole.BUSINESS_ANALYST)
     )
     app.dependency_overrides[get_identity_service] = lambda: stub_auth
 
@@ -110,8 +110,8 @@ def test_unauthorized_user_cannot_access_other_users_task_or_events() -> None:
         assert submit.status_code == 202
         task_id = submit.json()["request_id"]
 
-        # Switch to another risk_analyst user -> must be denied (404 task_not_found)
-        stub_auth.identity = _identity(user_id=other_id, role=DashboardRole.RISK_ANALYST)
+        # Switch to another business_analyst user -> must be denied (404 task_not_found)
+        stub_auth.identity = _identity(user_id=other_id, role=DashboardRole.BUSINESS_ANALYST)
         assert client.get(f"/api/v1/agent/tasks/{task_id}", headers=headers).status_code == 404
         assert (
             client.get(f"/api/v1/agent/tasks/{task_id}/events", headers=headers).status_code

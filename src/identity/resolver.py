@@ -188,6 +188,7 @@ class IdentityService:
             auth_method="supabase_jwt",
             request_id=request_id,
             authorized_scope=scope,
+            customer_id=profile.customer_id,
         )
         await self._audit.record(
             request_id=request_id,

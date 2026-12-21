@@ -213,21 +213,36 @@ class FinnAgent:
         recommendations: list[str] = []
 
         if account_summary.account_count > 0:
-            bal_str = ", ".join(
-                f"{cur} {amt}" for cur, amt in account_summary.total_balance_by_currency.items()
-            )
             acc_ref = f"finn://{self._provider.data_source}/accounts/{len(raw_accounts)}"
             evidence_refs.append(acc_ref)
-            findings.append(
-                FinancialFinding(
-                    title="Account Balances",
-                    summary=(
-                        f"Analyzed {account_summary.account_count} authorized account(s); "
-                        f"total balance: {bal_str}."
-                    ),
-                    evidence_ref=acc_ref,
+            if account_summary.total_balance_by_currency:
+                bal_str = ", ".join(
+                    f"{cur} {amt}" for cur, amt in account_summary.total_balance_by_currency.items()
                 )
-            )
+                findings.append(
+                    FinancialFinding(
+                        title="Account Balances",
+                        summary=(
+                            f"Analyzed {account_summary.account_count} authorized account(s); "
+                            f"total balance: {bal_str}."
+                        ),
+                        evidence_ref=acc_ref,
+                    )
+                )
+            else:
+                status_str = ", ".join(
+                    f"{k}={v}" for k, v in sorted(account_summary.statuses.items())
+                )
+                findings.append(
+                    FinancialFinding(
+                        title="Account Metadata Summary",
+                        summary=(
+                            f"Analyzed {account_summary.account_count} authorized account(s) "
+                            f"(statuses: {status_str or 'unknown'}; balances not stored in source)."
+                        ),
+                        evidence_ref=acc_ref,
+                    )
+                )
         else:
             limitations.append("No authorized account records were available.")
 

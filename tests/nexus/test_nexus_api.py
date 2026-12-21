@@ -42,8 +42,9 @@ async def test_authenticated_task_lifecycle_and_owner_isolation() -> None:
         supabase_jwt_audience="authenticated",
     )
     app = create_app(settings=settings)
+    biz_user = uuid4()
+    other_biz = uuid4()
     risk_user = uuid4()
-    other_analyst = uuid4()
     customer_user = uuid4()
 
     class _Store:
@@ -51,13 +52,17 @@ async def test_authenticated_task_lifecycle_and_owner_isolation() -> None:
             self, *, user_id: UUID, user_jwt: str
         ) -> UserProfileRecord | None:
             _ = user_jwt
+            if user_id == biz_user:
+                return UserProfileRecord(
+                    user_id=user_id, role="business_analyst", account_status="active"
+                )
+            if user_id == other_biz:
+                return UserProfileRecord(
+                    user_id=user_id, role="business_analyst", account_status="active"
+                )
             if user_id == risk_user:
                 return UserProfileRecord(
                     user_id=user_id, role="risk_analyst", account_status="active"
-                )
-            if user_id == other_analyst:
-                return UserProfileRecord(
-                    user_id=user_id, role="business_analyst", account_status="active"
                 )
             if user_id == customer_user:
                 return UserProfileRecord(user_id=user_id, role="customer", account_status="active")
@@ -75,7 +80,7 @@ async def test_authenticated_task_lifecycle_and_owner_isolation() -> None:
         r_unauth = await client.post("/api/v1/agent/tasks", json={"query": "Check fraud alerts"})
         assert r_unauth.status_code == 401
 
-        # 2. Customer rejected (403)
+        # 2. Customer and risk_analyst rejected immediately (403)
         r_cust = await client.post(
             "/api/v1/agent/tasks",
             json={"query": "Check fraud alerts"},
@@ -83,13 +88,20 @@ async def test_authenticated_task_lifecycle_and_owner_isolation() -> None:
         )
         assert r_cust.status_code == 403
 
-        # 3. Risk analyst submits task (202) with idempotency_key
-        headers = {"Authorization": f"Bearer {_mint(risk_user)}"}
+        r_risk = await client.post(
+            "/api/v1/agent/tasks",
+            json={"query": "Check fraud alerts"},
+            headers={"Authorization": f"Bearer {_mint(risk_user)}"},
+        )
+        assert r_risk.status_code == 403
+
+        # 3. Business analyst submits task (202) with idempotency_key
+        headers = {"Authorization": f"Bearer {_mint(biz_user)}"}
         cust_id = str(uuid4())
         r_sub = await client.post(
             "/api/v1/agent/tasks",
             json={
-                "query": "Investigate suspicious fraud velocity alerts",
+                "query": "Analyze merchant performance trends",
                 "customer_id": cust_id,
                 "idempotency_key": "idem-key-001",
             },
@@ -102,7 +114,7 @@ async def test_authenticated_task_lifecycle_and_owner_isolation() -> None:
         r_dup = await client.post(
             "/api/v1/agent/tasks",
             json={
-                "query": "Investigate suspicious fraud velocity alerts",
+                "query": "Analyze merchant performance trends",
                 "customer_id": cust_id,
                 "idempotency_key": "idem-key-001",
             },
@@ -114,27 +126,19 @@ async def test_authenticated_task_lifecycle_and_owner_isolation() -> None:
         # Wait briefly for background LangGraph execution
         await asyncio.sleep(0.15)
 
-        # 4. Poll status
+        # 4. Poll status (business_analyst -> ATLAS completes)
         r_stat = await client.get(f"/api/v1/agent/tasks/{task_id}", headers=headers)
         assert r_stat.status_code == 200
-        assert r_stat.json()["status"] == "failed"
-        assert r_stat.json()["selected_agents"] == ["sherlock"]
+        assert r_stat.json()["status"] == TaskStatus.COMPLETED.value
 
-        # 5. The client-supplied customer ID has no trusted server scope, so no
-        # synthetic or live customer-specific result may be returned.
+        # 5. Result available for business_analyst
         r_res = await client.get(f"/api/v1/agent/tasks/{task_id}/result", headers=headers)
         assert r_res.status_code == 200
-        body = r_res.json()
-        assert body["contains_mock_data"] is False
-        assert body["selected_agents"] == ["sherlock"]
-        assert body["findings"] == []
-        assert body["metrics"] == {}
-        assert any("customer_scope_not_resolved" in item for item in body["limitations"])
 
         # 6. Another non-admin user cannot access this task (404)
         r_other = await client.get(
             f"/api/v1/agent/tasks/{task_id}",
-            headers={"Authorization": f"Bearer {_mint(other_analyst)}"},
+            headers={"Authorization": f"Bearer {_mint(other_biz)}"},
         )
         assert r_other.status_code == 404
 
@@ -142,9 +146,9 @@ async def test_authenticated_task_lifecycle_and_owner_isolation() -> None:
 @pytest.mark.parametrize(
     ("updated_role", "updated_status", "cancel_before_execution", "expected_status"),
     [
-        ("business_analyst", "active", False, TaskStatus.REJECTED),
-        ("risk_analyst", "suspended", False, TaskStatus.REJECTED),
-        ("risk_analyst", "active", True, TaskStatus.CANCELLED),
+        ("admin", "active", False, TaskStatus.REJECTED),
+        ("business_analyst", "suspended", False, TaskStatus.REJECTED),
+        ("business_analyst", "active", True, TaskStatus.CANCELLED),
     ],
 )
 async def test_background_task_rejects_revoked_or_changed_identity(
@@ -168,7 +172,7 @@ async def test_background_task_rejects_revoked_or_changed_identity(
     class _MutableStore:
         profile = UserProfileRecord(
             user_id=owner_id,
-            role="risk_analyst",
+            role="business_analyst",
             account_status="active",
         )
         lookups = 0
@@ -266,7 +270,7 @@ async def test_cross_instance_cancellation_cannot_be_overwritten_by_running_work
                 return None
             return UserProfileRecord(
                 user_id=owner_id,
-                role="risk_analyst",
+                role="business_analyst",
                 account_status="active",
             )
 

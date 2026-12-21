@@ -80,32 +80,32 @@ def _proposal_for(
 ) -> ActionProposal:
     created_at = now or datetime.now(UTC)
     params: dict[str, Any] = {
-        "case_title": "HTTP security test fraud case",
-        "severity": "high",
-        "suspect_transaction_ids": ["txn-http-1"],
+        "report_scope": "segment",
+        "period_label": "2026-Q4",
+        "include_sections": ["kpi_summary"],
     }
     p_hash = compute_canonical_payload_hash(
-        action_type=ActionType.CREATE_FRAUD_CASE,
-        target_resource_type=ResourceType.FRAUD_CASE.value,
-        target_resource_id="case-http-01",
+        action_type=ActionType.GENERATE_BUSINESS_REPORT,
+        target_resource_type=ResourceType.BUSINESS_REPORT.value,
+        target_resource_id="biz-rep-http-01",
         permitted_scope=scope,
         payload=params,
     )
     return ActionProposal(
         action_id=uuid4(),
         task_id=uuid4(),
-        source_agent=AgentName.SHERLOCK,
-        action_type=ActionType.CREATE_FRAUD_CASE,
-        risk_tier=RiskTier.TIER_2_SENSITIVE,
-        target_resource_type=ResourceType.FRAUD_CASE,
-        target_resource_id="case-http-01",
+        source_agent=AgentName.ATLAS,
+        action_type=ActionType.GENERATE_BUSINESS_REPORT,
+        risk_tier=RiskTier.TIER_1_LOW,
+        target_resource_type=ResourceType.BUSINESS_REPORT,
+        target_resource_id="biz-rep-http-01",
         proposed_parameters=params,
-        description="Create synthetic fraud case.",
-        expected_outcome="Fraud case queued in mock store.",
-        potential_impact="Mock-only synthetic triage.",
-        business_justification="Velocity anomaly cluster.",
-        supporting_evidence=["txn-http-1"],
-        verification_criteria=["mock_case_created"],
+        description="Create synthetic business report.",
+        expected_outcome="Business report queued in mock store.",
+        potential_impact="Mock-only synthetic report.",
+        business_justification="Quarterly segment KPI review.",
+        supporting_evidence=["kpi-http-1"],
+        verification_criteria=["mock_report_created"],
         confidence_score=0.92,
         requires_human_approval=True,
         permitted_scope=scope,
@@ -131,10 +131,10 @@ class TestAuthenticatedHTTPSecurity:
             sec_settings,
             {
                 user_a: UserProfileRecord(
-                    user_id=user_a, role="risk_analyst", account_status="active"
+                    user_id=user_a, role="business_analyst", account_status="active"
                 ),
                 user_b: UserProfileRecord(
-                    user_id=user_b, role="risk_analyst", account_status="active"
+                    user_id=user_b, role="business_analyst", account_status="active"
                 ),
             },
         )
@@ -206,7 +206,7 @@ class TestAuthenticatedHTTPSecurity:
             sec_settings,
             {
                 user_a: UserProfileRecord(
-                    user_id=user_a, role="risk_analyst", account_status="active"
+                    user_id=user_a, role="business_analyst", account_status="active"
                 )
             },
         )
@@ -234,16 +234,16 @@ class TestAuthenticatedHTTPSecurity:
             sec_settings,
             {
                 requester_id: UserProfileRecord(
-                    user_id=requester_id, role="risk_analyst", account_status="active"
+                    user_id=requester_id, role="business_analyst", account_status="active"
                 ),
                 reviewer_id: UserProfileRecord(
-                    user_id=reviewer_id, role="risk_analyst", account_status="active"
+                    user_id=reviewer_id, role="business_analyst", account_status="active"
                 ),
                 customer_id: UserProfileRecord(
                     user_id=customer_id, role="customer", account_status="active"
                 ),
                 biz_id: UserProfileRecord(
-                    user_id=biz_id, role="business_analyst", account_status="active"
+                    user_id=biz_id, role="risk_analyst", account_status="active"
                 ),
                 admin_id: UserProfileRecord(
                     user_id=admin_id, role="admin", account_status="active"
@@ -252,16 +252,16 @@ class TestAuthenticatedHTTPSecurity:
         )
         req_ctx = IdentityContext(
             user_id=requester_id,
-            role=DashboardRole.RISK_ANALYST,
+            role=DashboardRole.BUSINESS_ANALYST,
             account_status="active",
             request_id="req-seed",
-            authorized_scope=DataScope.RISK_SCOPE,
+            authorized_scope=DataScope.BUSINESS_SCOPE,
         )
         evaluation_time = datetime.now(UTC)
         prop = _proposal_for(
             requester_id,
-            DashboardRole.RISK_ANALYST,
-            DataScope.RISK_SCOPE,
+            DashboardRole.BUSINESS_ANALYST,
+            DataScope.BUSINESS_SCOPE,
             now=evaluation_time,
         )
         await app.state.approval_engine.create_approval_request(
@@ -397,7 +397,7 @@ class TestStructuredLogSecretProtection:
             secret_settings,
             {
                 uid: UserProfileRecord(
-                    user_id=uid, role="risk_analyst", account_status="active"
+                    user_id=uid, role="business_analyst", account_status="active"
                 )
             },
         )

@@ -25,8 +25,8 @@ _NOW = datetime(2026, 12, 13, 16, 0, 0, tzinfo=UTC)
 
 
 def _identity(
-    role: DashboardRole = DashboardRole.RISK_ANALYST,
-    scope: DataScope = DataScope.RISK_SCOPE,
+    role: DashboardRole = DashboardRole.ADMIN,
+    scope: DataScope = DataScope.ADMIN_SCOPE,
     account_status: str = "active",
 ) -> IdentityContext:
     return IdentityContext(
@@ -103,8 +103,8 @@ class TestHumanInTheLoopApprovalEngine:
 
     @pytest.mark.asyncio
     async def test_create_approve_and_replay_protection(self) -> None:
-        requester = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
-        approver = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
+        requester = _identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
+        approver = _identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
         prop = _proposal(identity=requester)
 
         created = await self.engine.create_approval_request(
@@ -118,7 +118,7 @@ class TestHumanInTheLoopApprovalEngine:
         )
         assert created_again.approval_id == created.approval_id
 
-        # Approve by distinct peer risk_analyst
+        # Approve by distinct peer admin
         approved = await self.engine.submit_decision(
             decision=ApprovalDecision(
                 action_id=prop.action_id,
@@ -160,14 +160,27 @@ class TestHumanInTheLoopApprovalEngine:
     async def test_approval_visibility_requires_requester_decider_or_eligible_pending_reviewer(
         self,
     ) -> None:
-        requester = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
-        reviewer = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
-        unrelated_peer = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
-        business_analyst = _identity(
-            DashboardRole.BUSINESS_ANALYST,
-            DataScope.BUSINESS_SCOPE,
+        requester = _identity(DashboardRole.BUSINESS_ANALYST, DataScope.BUSINESS_SCOPE)
+        reviewer = _identity(DashboardRole.BUSINESS_ANALYST, DataScope.BUSINESS_SCOPE)
+        unrelated_peer = _identity(DashboardRole.BUSINESS_ANALYST, DataScope.BUSINESS_SCOPE)
+        cross_scope_user = _identity(
+            DashboardRole.RISK_ANALYST,
+            DataScope.RISK_SCOPE,
         )
-        proposal = _proposal(identity=requester, idem_key="idem-step5-visibility")
+        proposal = _proposal(
+            identity=requester,
+            action_type=ActionType.GENERATE_BUSINESS_REPORT,
+            risk_tier=RiskTier.TIER_1_LOW,
+            source_agent=AgentName.ATLAS,
+            resource_type=ResourceType.BUSINESS_REPORT,
+            resource_id="biz-rep-501",
+            params={
+                "report_scope": "segment",
+                "period_label": "2026-Q4",
+                "include_sections": ["kpi_summary"],
+            },
+            idem_key="idem-step5-visibility",
+        )
         await self.engine.create_approval_request(
             proposal=proposal,
             identity=requester,
@@ -188,7 +201,7 @@ class TestHumanInTheLoopApprovalEngine:
         with pytest.raises(ApprovalEngineError) as exc_info:
             await self.engine.get_approval(
                 action_id=proposal.action_id,
-                caller_identity=business_analyst,
+                caller_identity=cross_scope_user,
             )
         assert exc_info.value.reason_code == "cross_scope_access_denied"
 
@@ -223,7 +236,7 @@ class TestHumanInTheLoopApprovalEngine:
 
     @pytest.mark.asyncio
     async def test_self_approval_and_unauthorized_approver_rejected(self) -> None:
-        requester = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
+        requester = _identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
         prop = _proposal(identity=requester)
         await self.engine.create_approval_request(proposal=prop, identity=requester, now=_NOW)
 
@@ -277,7 +290,7 @@ class TestHumanInTheLoopApprovalEngine:
 
     @pytest.mark.asyncio
     async def test_expiration_payload_tampering_rejection_and_cancel(self) -> None:
-        requester = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
+        requester = _identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
         approver = _identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
 
         # Expiration test
@@ -346,8 +359,8 @@ class TestHumanInTheLoopApprovalEngine:
 
     @pytest.mark.asyncio
     async def test_concurrent_decisions_only_one_succeeds(self) -> None:
-        requester = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
-        approver1 = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
+        requester = _identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
+        approver1 = _identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
         approver2 = _identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
         prop = _proposal(identity=requester, idem_key="idem-step5-conc")
         await self.engine.create_approval_request(proposal=prop, identity=requester, now=_NOW)
@@ -383,7 +396,7 @@ class TestHumanInTheLoopApprovalEngine:
 
     @pytest.mark.asyncio
     async def test_denial_audit_events_resilience_and_bounded_locks(self) -> None:
-        requester = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
+        requester = _identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
         approver = _identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
         prop = _proposal(identity=requester, idem_key="idem-step5-denial-audit")
         await self.engine.create_approval_request(proposal=prop, identity=requester, now=_NOW)

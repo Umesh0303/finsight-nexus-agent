@@ -85,7 +85,11 @@ def _make_proposal(
         permitted_scope=scope,
         proposed_parameters=params,
         requester_user_id=requester_user_id,
-        requester_role=DashboardRole.RISK_ANALYST,
+        requester_role=(
+            DashboardRole.ADMIN
+            if scope == DataScope.ADMIN_SCOPE
+            else DashboardRole.RISK_ANALYST
+        ),
         idempotency_key=f"idem-{uuid4()}",
         payload_hash=compute_canonical_payload_hash(
             action_type=action_type,
@@ -290,7 +294,7 @@ def test_task_api_denies_status_result_actions_and_cancel_after_role_change() ->
     app = create_app(Settings(_env_file=None, persistence_backend="memory"))
     user_id = uuid4()
     mutable_auth = _MutableIdentityService(
-        _identity(user_id=user_id, role=DashboardRole.RISK_ANALYST)
+        _identity(user_id=user_id, role=DashboardRole.ADMIN)
     )
     app.dependency_overrides[get_identity_service] = lambda: mutable_auth
 
@@ -304,11 +308,11 @@ def test_task_api_denies_status_result_actions_and_cancel_after_role_change() ->
         assert create_resp.status_code == 202
         task_id = create_resp.json()["request_id"]
 
-        # While still risk_analyst, status is accessible
+        # While still admin, status is accessible
         ok_resp = client.get(f"/api/v1/agent/tasks/{task_id}", headers=headers)
         assert ok_resp.status_code == 200
 
-        # Role changes to business_analyst (scope changes from risk_scope -> business_scope)
+        # Role changes to business_analyst (scope changes from admin_scope -> business_scope)
         mutable_auth.current_identity = _identity(
             user_id=user_id, role=DashboardRole.BUSINESS_ANALYST
         )
@@ -357,19 +361,19 @@ async def test_approval_engine_denies_historical_requester_and_approver_after_ro
     approver_id = uuid4()
     task_id = uuid4()
 
-    requester_risk = _identity(user_id=requester_id, role=DashboardRole.RISK_ANALYST)
+    requester_admin = _identity(user_id=requester_id, role=DashboardRole.ADMIN)
     proposal = _make_proposal(
         requester_user_id=requester_id,
         task_id=task_id,
         action_type=ActionType.CREATE_FRAUD_CASE,
         source_agent=AgentName.SHERLOCK,
-        scope=DataScope.RISK_SCOPE,
+        scope=DataScope.ADMIN_SCOPE,
         resource_type=ResourceType.FRAUD_CASE,
     )
-    created = await engine.create_approval_request(proposal=proposal, identity=requester_risk)
+    created = await engine.create_approval_request(proposal=proposal, identity=requester_admin)
     assert created.status == ApprovalStatus.PENDING_APPROVAL
 
-    # 1. Requester role changes from risk_analyst -> business_analyst
+    # 1. Requester role changes from admin -> business_analyst
     requester_business = _identity(user_id=requester_id, role=DashboardRole.BUSINESS_ANALYST)
     with pytest.raises(ApprovalEngineError) as exc_info:
         await engine.get_approval(action_id=proposal.action_id, caller_identity=requester_business)
@@ -386,8 +390,8 @@ async def test_approval_engine_denies_historical_requester_and_approver_after_ro
         )
     assert cancel_exc.value.status_code == 403
 
-    # 2. Eligible risk_analyst approver approves the request
-    approver_risk = _identity(user_id=approver_id, role=DashboardRole.RISK_ANALYST)
+    # 2. Eligible admin approver approves the request
+    approver_admin = _identity(user_id=approver_id, role=DashboardRole.ADMIN)
     approved = await engine.submit_decision(
         decision=ApprovalDecision(
             action_id=proposal.action_id,
@@ -397,13 +401,13 @@ async def test_approval_engine_denies_historical_requester_and_approver_after_ro
             decided_at=datetime.now(UTC),
             correlation_id=created.correlation_id,
         ),
-        approver_identity=approver_risk,
+        approver_identity=approver_admin,
     )
     assert approved.status == ApprovalStatus.APPROVED
 
-    # Approver still in risk_analyst retains access
+    # Approver still in admin retains access
     _, fetched = await engine.get_approval(
-        action_id=proposal.action_id, caller_identity=approver_risk
+        action_id=proposal.action_id, caller_identity=approver_admin
     )
     assert fetched.approval_id == created.approval_id
 
@@ -420,7 +424,7 @@ async def test_approval_engine_denies_historical_requester_and_approver_after_ro
         == []
     )
 
-    # 4. Admin retains access
+    # 4. Another admin retains access
     admin_id = _identity(user_id=uuid4(), role=DashboardRole.ADMIN)
     _, admin_fetched = await engine.get_approval(
         action_id=proposal.action_id, caller_identity=admin_id
@@ -444,21 +448,20 @@ async def test_role_agent_permission_matrix_enforced() -> None:
         ctx = await engine.authorize_agent(identity=admin, agent=agent)
         assert ctx.effective_scope == DataScope.ADMIN_SCOPE
 
-    # Risk Analyst: NEXUS, FINN, SHERLOCK allowed; ATLAS denied
+    # Risk Analyst: Phase 16.10 denies all 4 agents
     risk = _identity(user_id=uid, role=DashboardRole.RISK_ANALYST)
-    for agent in (AgentName.NEXUS, AgentName.FINN, AgentName.SHERLOCK):
-        ctx = await engine.authorize_agent(identity=risk, agent=agent)
-        assert ctx.effective_scope == DataScope.RISK_SCOPE
-    with pytest.raises(AuthorizationError):
-        await engine.authorize_agent(identity=risk, agent=AgentName.ATLAS)
+    for agent in AgentName:
+        with pytest.raises(AuthorizationError):
+            await engine.authorize_agent(identity=risk, agent=agent)
 
-    # Business Analyst: NEXUS, FINN, ATLAS allowed; SHERLOCK denied
+    # Business Analyst: NEXUS and ATLAS allowed; FINN and SHERLOCK denied
     biz = _identity(user_id=uid, role=DashboardRole.BUSINESS_ANALYST)
-    for agent in (AgentName.NEXUS, AgentName.FINN, AgentName.ATLAS):
+    for agent in (AgentName.NEXUS, AgentName.ATLAS):
         ctx = await engine.authorize_agent(identity=biz, agent=agent)
         assert ctx.effective_scope == DataScope.BUSINESS_SCOPE
-    with pytest.raises(AuthorizationError):
-        await engine.authorize_agent(identity=biz, agent=AgentName.SHERLOCK)
+    for denied_agent in (AgentName.FINN, AgentName.SHERLOCK):
+        with pytest.raises(AuthorizationError):
+            await engine.authorize_agent(identity=biz, agent=denied_agent)
 
     # Customer & Unassigned: all denied
     for denied_role in (DashboardRole.CUSTOMER, DashboardRole.UNASSIGNED):
@@ -515,7 +518,7 @@ def test_client_role_escalation_and_idempotency_across_role_change_rejected() ->
     app = create_app(Settings(_env_file=None, persistence_backend="memory"))
     user_id = uuid4()
     mutable_auth = _MutableIdentityService(
-        _identity(user_id=user_id, role=DashboardRole.RISK_ANALYST)
+        _identity(user_id=user_id, role=DashboardRole.BUSINESS_ANALYST)
     )
     app.dependency_overrides[get_identity_service] = lambda: mutable_auth
 
@@ -530,22 +533,22 @@ def test_client_role_escalation_and_idempotency_across_role_change_rejected() ->
         )
         assert esc_resp.status_code == 422
 
-        # Create task with idempotency key under risk_analyst
+        # Create task with idempotency key under business_analyst
         resp1 = client.post(
             "/api/v1/agent/tasks",
             headers=headers,
-            json={"query": "Investigate anomaly", "idempotency_key": "idem-role-change-test"},
+            json={"query": "Analyze merchant trends", "idempotency_key": "idem-role-change-test"},
         )
         assert resp1.status_code == 202
 
         # Role changes -> replaying same idempotency key must fail with 409 conflict
         mutable_auth.current_identity = _identity(
-            user_id=user_id, role=DashboardRole.BUSINESS_ANALYST
+            user_id=user_id, role=DashboardRole.ADMIN
         )
         resp2 = client.post(
             "/api/v1/agent/tasks",
             headers=headers,
-            json={"query": "Investigate anomaly", "idempotency_key": "idem-role-change-test"},
+            json={"query": "Analyze merchant trends", "idempotency_key": "idem-role-change-test"},
         )
         assert resp2.status_code == 409
 
@@ -561,13 +564,17 @@ async def test_suspended_account_and_scope_mismatch_fail_closed_on_approvals() -
     )
     requester_id = uuid4()
     task_id = uuid4()
-    requester = _identity(user_id=requester_id, role=DashboardRole.RISK_ANALYST)
-    proposal = _make_proposal(requester_user_id=requester_id, task_id=task_id)
+    requester = _identity(user_id=requester_id, role=DashboardRole.ADMIN)
+    proposal = _make_proposal(
+        requester_user_id=requester_id,
+        task_id=task_id,
+        scope=DataScope.ADMIN_SCOPE,
+    )
     created = await engine.create_approval_request(proposal=proposal, identity=requester)
 
     suspended = _identity(
         user_id=requester_id,
-        role=DashboardRole.RISK_ANALYST,
+        role=DashboardRole.ADMIN,
         account_status="suspended",
     )
     with pytest.raises(ApprovalEngineError) as exc_get:

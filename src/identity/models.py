@@ -55,12 +55,22 @@ class UserProfileRecord(BaseModel):
     user_id: UUID
     role: str
     account_status: str
+    customer_id: str | None = None
 
     @field_validator("role", "account_status", mode="before")
     @classmethod
     def validate_non_blank_text(cls, value: object) -> str:
         if not isinstance(value, str) or not value.strip():
             raise ValueError("Profile role and account_status must be non-empty strings.")
+        return value.strip()
+
+    @field_validator("customer_id", mode="before")
+    @classmethod
+    def validate_optional_customer_id(cls, value: object) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("Profile customer_id must be a non-empty TEXT string when set.")
         return value.strip()
 
 
@@ -78,3 +88,4 @@ class IdentityContext(BaseModel):
     auth_method: str = "supabase_jwt"
     request_id: str
     authorized_scope: DataScope
+    customer_id: str | None = None

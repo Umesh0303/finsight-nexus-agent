@@ -24,6 +24,7 @@ from src.api.exceptions import AppError, ResourceNotFoundError
 from src.audit.models import AuditEventType
 from src.audit.service import AuditService
 from src.config.logging import get_logger
+from src.config.settings import Settings, get_settings
 from src.identity.models import DashboardRole, DataScope, IdentityContext
 from src.identity.resolver import IdentityService
 from src.memory.task_store import TaskRecord, TaskRepository, is_task_access_authorized
@@ -44,7 +45,6 @@ AuthorizedAgentUserDep = Annotated[
     Depends(
         require_dashboard_roles(
             DashboardRole.ADMIN,
-            DashboardRole.RISK_ANALYST,
             DashboardRole.BUSINESS_ANALYST,
         )
     ),
@@ -90,7 +90,12 @@ async def _execute_task_in_background(
                 or fresh_identity.account_status != identity.account_status
                 or fresh_identity.authorized_scope != identity.authorized_scope
                 or fresh_identity.account_status.strip().lower() != "active"
-                or fresh_identity.role in {DashboardRole.CUSTOMER, DashboardRole.UNASSIGNED}
+                or fresh_identity.role
+                in {
+                    DashboardRole.RISK_ANALYST,
+                    DashboardRole.CUSTOMER,
+                    DashboardRole.UNASSIGNED,
+                }
                 or fresh_identity.authorized_scope == DataScope.NONE
             ):
                 raise AppError(
@@ -272,6 +277,7 @@ async def submit_agent_task(
     task_repo: Annotated[TaskRepository, Depends(get_task_repository)],
     orchestrator: Annotated[NexusOrchestrator, Depends(get_nexus_orchestrator)],
     audit_service: Annotated[AuditService, Depends(get_audit_service)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> AgentTaskSubmissionResponse:
     """Create an async NEXUS task and return its tracking ID immediately."""
     record, is_new = await task_repo.create_task(
@@ -290,32 +296,38 @@ async def submit_agent_task(
             reason_code="task_submitted",
             user_id=identity.user_id,
             canonical_role=identity.role.value,
-            metadata={"task_id": str(record.task_id)},
+            metadata={
+                "task_id": str(record.task_id),
+                "task_execution_mode": settings.task_execution_mode,
+            },
         )
-        bg_tasks: set[asyncio.Task[None]] = getattr(request.app.state, "background_tasks", set())
-        request.app.state.background_tasks = bg_tasks
-        active_tasks: dict[UUID, asyncio.Task[None]] = getattr(
-            request.app.state, "active_tasks", {}
-        )
-        request.app.state.active_tasks = active_tasks
-
-        bg_task = asyncio.create_task(
-            _execute_task_in_background(
-                task_id=record.task_id,
-                identity=identity,
-                query=payload.query,
-                customer_id=payload.customer_id,
-                token=token,
-                identity_service=identity_service,
-                orchestrator=orchestrator,
-                task_repo=task_repo,
-                audit_service=audit_service,
-                active_tasks=active_tasks,
+        if settings.task_execution_mode == "inline":
+            bg_tasks: set[asyncio.Task[None]] = getattr(
+                request.app.state, "background_tasks", set()
             )
-        )
-        active_tasks[record.task_id] = bg_task
-        bg_tasks.add(bg_task)
-        bg_task.add_done_callback(bg_tasks.discard)
+            request.app.state.background_tasks = bg_tasks
+            active_tasks: dict[UUID, asyncio.Task[None]] = getattr(
+                request.app.state, "active_tasks", {}
+            )
+            request.app.state.active_tasks = active_tasks
+
+            bg_task = asyncio.create_task(
+                _execute_task_in_background(
+                    task_id=record.task_id,
+                    identity=identity,
+                    query=payload.query,
+                    customer_id=payload.customer_id,
+                    token=token,
+                    identity_service=identity_service,
+                    orchestrator=orchestrator,
+                    task_repo=task_repo,
+                    audit_service=audit_service,
+                    active_tasks=active_tasks,
+                )
+            )
+            active_tasks[record.task_id] = bg_task
+            bg_tasks.add(bg_task)
+            bg_task.add_done_callback(bg_tasks.discard)
 
     return AgentTaskSubmissionResponse(
         request_id=record.task_id,

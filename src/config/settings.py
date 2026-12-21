@@ -61,8 +61,11 @@ class Settings(BaseSettings):
     supabase_jwks_cache_ttl_seconds: int = Field(default=300, ge=30, le=86400)
     supabase_active_account_statuses: list[str] = Field(default_factory=lambda: ["active"])
     database_url: SecretStr = SecretStr("")
+    worker_database_url: SecretStr = SecretStr("")
     agent_db_schema: str = "agent_system"
     persistence_backend: Literal["memory", "postgres"] = "memory"
+    task_execution_mode: Literal["inline", "worker"] = "inline"
+    enable_live_agent_data: bool = False
     database_pool_min_size: int = Field(default=1, ge=1, le=10)
     database_pool_max_size: int = Field(default=5, ge=1, le=20)
     worker_database_pool_max_size: int = Field(default=5, ge=1, le=20)
@@ -124,6 +127,26 @@ class Settings(BaseSettings):
             )
         if self.environment == "production" and self.debug:
             raise ValueError("debug=True is not permitted when environment='production'.")
+        if self.task_execution_mode == "worker" and self.persistence_backend != "postgres":
+            raise ValueError(
+                "task_execution_mode='worker' requires persistence_backend='postgres'."
+            )
+        if (
+            self.environment in {"staging", "production"}
+            and self.persistence_backend == "postgres"
+            and self.task_execution_mode == "worker"
+        ):
+            api_dsn = self.database_url.get_secret_value().strip()
+            worker_dsn = self.worker_database_url.get_secret_value().strip()
+            if not worker_dsn:
+                raise ValueError(
+                    "worker_database_url must be configured separately in staging/production "
+                    "worker mode."
+                )
+            if api_dsn and worker_dsn == api_dsn:
+                raise ValueError(
+                    "worker_database_url must use a separate login identity from database_url."
+                )
         if self.database_pool_min_size > self.database_pool_max_size:
             raise ValueError(
                 "database_pool_min_size cannot exceed database_pool_max_size."

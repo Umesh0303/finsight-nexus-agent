@@ -20,7 +20,7 @@ from src.identity.models import DashboardRole, DataScope, IdentityContext
 from src.orchestration.execution_manager import ExecutionManager
 from src.permissions.controller import PermissionEngine
 from src.permissions.models import AgentExecutionContext
-from src.schemas.tasks import AgentName, TaskStatus
+from src.schemas.tasks import AgentName
 
 
 def _identity(role: DashboardRole, scope: DataScope) -> IdentityContext:
@@ -37,23 +37,24 @@ async def test_sherlock_denies_business_analyst_customer_and_cross_customer() ->
     engine = PermissionEngine(audit_service=AuditService())
     sherlock = SherlockAgent(permission_engine=engine)
 
-    # Business analyst & Customer denied at PermissionEngine
+    # Business analyst, Risk analyst, Customer & Unassigned denied at PermissionEngine
     for role, scope in (
         (DashboardRole.BUSINESS_ANALYST, DataScope.BUSINESS_SCOPE),
+        (DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE),
         (DashboardRole.CUSTOMER, DataScope.NONE),
         (DashboardRole.UNASSIGNED, DataScope.NONE),
     ):
         with pytest.raises(AuthorizationError):
             await engine.authorize_agent(identity=_identity(role, scope), agent=AgentName.SHERLOCK)
 
-    # Cross-customer access denied for Risk Analyst
-    risk_id = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
-    ctx = await engine.authorize_agent(identity=risk_id, agent=AgentName.SHERLOCK)
+    # Cross-customer access denied when scoped_customer_ids is restricted
+    admin_id = _identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
+    ctx = await engine.authorize_agent(identity=admin_id, agent=AgentName.SHERLOCK)
     allowed_cust = uuid4()
     other_cust = uuid4()
     with pytest.raises(AuthorizationError) as exc_info:
         await sherlock.investigate(
-            identity=risk_id,
+            identity=admin_id,
             agent_ctx=ctx,
             query="Investigate fraud alerts",
             customer_id=other_cust,
@@ -64,12 +65,12 @@ async def test_sherlock_denies_business_analyst_customer_and_cross_customer() ->
     # Invalid AgentExecutionContext (FINN context) rejected
     bad_ctx = AgentExecutionContext(
         agent=AgentName.FINN,
-        effective_scope=DataScope.RISK_SCOPE,
+        effective_scope=DataScope.ADMIN_SCOPE,
         issued_by="nexus_orchestrator",
     )
     with pytest.raises(AuthorizationError):
         await sherlock.investigate(
-            identity=risk_id,
+            identity=admin_id,
             agent_ctx=bad_ctx,
             query="Investigate fraud alerts",
             customer_id=allowed_cust,
@@ -87,11 +88,11 @@ async def test_sherlock_gemini_fallback_and_missing_identity_fail_closed() -> No
     engine = PermissionEngine(audit_service=AuditService())
     sherlock = SherlockAgent(permission_engine=engine, llm_client=_BrokenLLM())
 
-    risk_id = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
-    ctx = await engine.authorize_agent(identity=risk_id, agent=AgentName.SHERLOCK)
+    admin_id = _identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
+    ctx = await engine.authorize_agent(identity=admin_id, agent=AgentName.SHERLOCK)
     customer_id = uuid4()
     inv = await sherlock.investigate(
-        identity=risk_id,
+        identity=admin_id,
         agent_ctx=ctx,
         query="Review overall account activity",
         customer_id=customer_id,
@@ -119,21 +120,13 @@ async def test_nexus_rejects_risk_customer_lookup_without_resolved_scope() -> No
     risk_id = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
     cust_id = uuid4()
 
-    status, plan, result, error = await orch.run_task(
-        task_id=uuid4(),
-        identity=risk_id,
-        query="Investigate suspicious fraud velocity and alerts",
-        customer_id=cust_id,
-    )
-    assert status == TaskStatus.FAILED
-    assert plan is not None
-    assert plan.selected_agents == [AgentName.SHERLOCK]
-    assert result is not None
-    assert result.contains_mock_data is False
-    assert result.metrics == {}
-    assert result.findings == []
-    assert any("customer_scope_not_resolved" in limitation for limitation in result.limitations)
-    assert error is None
+    with pytest.raises(AuthorizationError):
+        await orch.run_task(
+            task_id=uuid4(),
+            identity=risk_id,
+            query="Investigate suspicious fraud velocity and alerts",
+            customer_id=cust_id,
+        )
 
 
 async def test_sherlock_timeout_via_execution_manager() -> None:
@@ -159,13 +152,13 @@ async def test_sherlock_timeout_via_execution_manager() -> None:
         adapters={AgentName.SHERLOCK: sherlock},
         timeout_seconds=0.05,
     )
-    risk_id = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
-    ctx = await engine.authorize_agent(identity=risk_id, agent=AgentName.SHERLOCK)
+    admin_id = _identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
+    ctx = await engine.authorize_agent(identity=admin_id, agent=AgentName.SHERLOCK)
     task_id = uuid4()
     plan = ExecutionPlan(
         task_id=task_id,
-        user_id=risk_id.user_id,
-        dashboard_role=risk_id.role,
+        user_id=admin_id.user_id,
+        dashboard_role=admin_id.role,
         intent=IntentCategory.FRAUD_INVESTIGATION,
         candidate_agents=[AgentName.SHERLOCK],
         selected_agents=[AgentName.SHERLOCK],
@@ -176,7 +169,7 @@ async def test_sherlock_timeout_via_execution_manager() -> None:
                 target_agent=AgentName.SHERLOCK,
                 objective="Investigate",
                 customer_id=uuid4(),
-                identity=risk_id,
+                identity=admin_id,
             )
         ],
     )

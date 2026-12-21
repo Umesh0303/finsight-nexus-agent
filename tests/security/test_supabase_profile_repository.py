@@ -57,9 +57,10 @@ async def test_profile_store_reads_existing_schema_with_user_jwt_and_rls_headers
     assert profile.user_id == user_id
     assert profile.role == "risk_analyst"
     assert profile.account_status == "active"
+    assert profile.customer_id is None
     assert observed == {
         "resource": "/rest/v1/profiles",
-        "select": "id,role,account_status",
+        "select": "id,role,account_status,customer_id",
         "id_filter": f"eq.{user_id}",
         "limit": "1",
         "apikey": "synthetic-anon-key",

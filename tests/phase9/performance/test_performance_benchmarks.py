@@ -235,7 +235,7 @@ class TestPerformanceBenchmarks:
             audit_service=audit_svc,
         )
 
-        req = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
+        req = _identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
         appr = _identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
         cycles = 100
         latencies_ms: list[float] = []

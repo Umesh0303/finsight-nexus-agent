@@ -18,18 +18,18 @@ from src.schemas.tasks import AgentName
 async def test_audit_records_approved_and_denied_data_access() -> None:
     audit = AuditService()
     engine = PermissionEngine(audit_service=audit)
-    identity = IdentityContext(
+    admin_identity = IdentityContext(
         user_id=uuid4(),
-        role=DashboardRole.RISK_ANALYST,
+        role=DashboardRole.ADMIN,
         account_status="active",
         request_id="req-audit-1",
-        authorized_scope=DataScope.RISK_SCOPE,
+        authorized_scope=DataScope.ADMIN_SCOPE,
     )
-    agent_ctx = await engine.authorize_agent(identity=identity, agent=AgentName.SHERLOCK)
+    agent_ctx = await engine.authorize_agent(identity=admin_identity, agent=AgentName.SHERLOCK)
     customer_id = uuid4()
 
     await engine.authorize_data_request(
-        identity=identity,
+        identity=admin_identity,
         agent_ctx=agent_ctx,
         data_request=CustomerDataRequest(
             tool_name="get_fraud_alerts",
@@ -41,8 +41,15 @@ async def test_audit_records_approved_and_denied_data_access() -> None:
         ),
     )
 
+    risk_identity = IdentityContext(
+        user_id=uuid4(),
+        role=DashboardRole.RISK_ANALYST,
+        account_status="active",
+        request_id="req-audit-2",
+        authorized_scope=DataScope.RISK_SCOPE,
+    )
     with pytest.raises(AuthorizationError):
-        await engine.authorize_agent(identity=identity, agent=AgentName.ATLAS)
+        await engine.authorize_agent(identity=risk_identity, agent=AgentName.ATLAS)
 
     events = await audit.list_events(limit=20)
     event_types = {e.event_type for e in events}

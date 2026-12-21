@@ -38,6 +38,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         if db is not None:
             await db.open()
+            if hasattr(db, "verify_non_privileged_runtime_role"):
+                await db.verify_non_privileged_runtime_role()
         yield
     finally:
         bg_tasks: set[asyncio.Task[None]] = getattr(app.state, "background_tasks", set())
@@ -79,7 +81,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.audit_service = audit_service
     app.state.permission_engine = permission_engine
     app.state.task_repository = task_repository
-    app.state.nexus_orchestrator = NexusOrchestrator(permission_engine=permission_engine)
+    app.state.nexus_orchestrator = NexusOrchestrator(
+        permission_engine=permission_engine,
+        settings=resolved_settings,
+        postgres_db=app.state.postgres_db,
+    )
     app.state.background_tasks = set()
     app.state.active_tasks = {}
 

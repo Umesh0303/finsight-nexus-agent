@@ -53,8 +53,8 @@ class TestRoleAndAgentIsolation:
         _, audit_svc = audit_service_pair
         perm = PermissionEngine(audit_service=audit_svc)
         inactive = make_identity(
-            role=DashboardRole.RISK_ANALYST,
-            scope=DataScope.RISK_SCOPE,
+            role=DashboardRole.ADMIN,
+            scope=DataScope.ADMIN_SCOPE,
             account_status="suspended",
         )
         agent_ctx = await perm.authorize_agent(
@@ -82,9 +82,9 @@ class TestCustomerIsolationAndToolGateway:
         perm = PermissionEngine(audit_service=audit_svc)
         cust_a = uuid4()
         cust_b = uuid4()
-        risk_user = make_identity(role=DashboardRole.RISK_ANALYST, scope=DataScope.RISK_SCOPE)
+        admin_user = make_identity(role=DashboardRole.ADMIN, scope=DataScope.ADMIN_SCOPE)
         agent_ctx = await perm.authorize_agent(
-            identity=risk_user, agent=AgentName.SHERLOCK, issued_by="nexus_orchestrator"
+            identity=admin_user, agent=AgentName.SHERLOCK, issued_by="nexus_orchestrator"
         )
 
         called = False
@@ -109,7 +109,7 @@ class TestCustomerIsolationAndToolGateway:
             purpose="Cross-customer access test",
         )
         with pytest.raises(AuthorizationError):
-            await gateway.invoke(identity=risk_user, agent_ctx=agent_ctx, data_request=req)
+            await gateway.invoke(identity=admin_user, agent_ctx=agent_ctx, data_request=req)
         assert called is False
 
     @pytest.mark.asyncio

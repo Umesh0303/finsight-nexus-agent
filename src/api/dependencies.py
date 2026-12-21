@@ -80,12 +80,18 @@ def get_task_repository(request: Request) -> TaskRepository:
 def get_nexus_orchestrator(
     request: Request,
     permission_engine: Annotated[PermissionEngine, Depends(get_permission_engine)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> NexusOrchestrator:
     """Return application-scoped NexusOrchestrator."""
     orch = getattr(request.app.state, "nexus_orchestrator", None)
     if isinstance(orch, NexusOrchestrator):
         return orch
-    orch = NexusOrchestrator(permission_engine=permission_engine)
+    postgres_db: PostgresDatabase | None = getattr(request.app.state, "postgres_db", None)
+    orch = NexusOrchestrator(
+        permission_engine=permission_engine,
+        settings=settings,
+        postgres_db=postgres_db,
+    )
     request.app.state.nexus_orchestrator = orch
     return orch
 

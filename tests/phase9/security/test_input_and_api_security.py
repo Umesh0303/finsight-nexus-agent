@@ -36,8 +36,8 @@ class TestAPIInputSecurity:
         self, sec_settings: Settings
     ) -> None:
         app = create_app(settings=sec_settings)
-        risk_user = make_identity(role=DashboardRole.RISK_ANALYST, scope=DataScope.RISK_SCOPE)
-        app.dependency_overrides[get_identity_context] = lambda: risk_user
+        admin_user = make_identity(role=DashboardRole.ADMIN, scope=DataScope.ADMIN_SCOPE)
+        app.dependency_overrides[get_identity_context] = lambda: admin_user
         app.dependency_overrides[get_bearer_token] = lambda: "synthetic-test-token"
 
         async with AsyncClient(
@@ -72,8 +72,8 @@ class TestAPIInputSecurity:
         self, sec_settings: Settings
     ) -> None:
         app = create_app(settings=sec_settings)
-        risk_user = make_identity(role=DashboardRole.RISK_ANALYST, scope=DataScope.RISK_SCOPE)
-        app.dependency_overrides[get_identity_context] = lambda: risk_user
+        admin_user = make_identity(role=DashboardRole.ADMIN, scope=DataScope.ADMIN_SCOPE)
+        app.dependency_overrides[get_identity_context] = lambda: admin_user
         app.dependency_overrides[get_bearer_token] = lambda: "synthetic-test-token"
 
         nested: dict[str, Any] = {"leaf": "x"}

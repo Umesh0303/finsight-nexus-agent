@@ -121,7 +121,7 @@ class TestApprovalAndExecutionSecurity:
             audit_service=audit_svc,
         )
 
-        requester = make_identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
+        requester = make_identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
         approver = make_identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
         prop = _proposal(requester, "idem-p9-sec-1")
         await app_engine.create_approval_request(proposal=prop, identity=requester, now=_NOW)
@@ -230,9 +230,9 @@ class TestApprovalAndExecutionSecurity:
                 verification_criteria=["mock_flag_recorded"],
                 confidence_score=0.9,
                 requires_human_approval=True,
-                permitted_scope=DataScope.RISK_SCOPE,
+                permitted_scope=DataScope.ADMIN_SCOPE,
                 requester_user_id=uid,
-                requester_role=DashboardRole.RISK_ANALYST,
+                requester_role=DashboardRole.ADMIN,
                 idempotency_key="idem-nonmock",
                 payload_hash="a" * 64,
                 created_at=_NOW,
@@ -278,7 +278,7 @@ class TestApprovalAndExecutionSecurity:
             verifier=None,
             audit_service=audit_svc,
         )
-        requester = make_identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
+        requester = make_identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
         approver = make_identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
         prop = _proposal(requester, "idem-p9-noverif")
         await app_engine.create_approval_request(proposal=prop, identity=requester, now=_NOW)
@@ -345,8 +345,8 @@ class TestAuditAndSecretProtection:
         )
 
         app = create_app(settings=sec_settings)
-        risk_user = make_identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
-        app.dependency_overrides[get_identity_context] = lambda: risk_user
+        admin_user = make_identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
+        app.dependency_overrides[get_identity_context] = lambda: admin_user
         app.dependency_overrides[get_approval_repository] = lambda: approval_repo
         app.dependency_overrides[get_execution_repository] = lambda: execution_repo
         app.dependency_overrides[get_approval_engine] = lambda: app_engine

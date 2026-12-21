@@ -15,16 +15,14 @@ ROLE_AGENT_SCOPE_MATRIX: dict[DashboardRole, dict[AgentName, DataScope]] = {
         AgentName.ATLAS: DataScope.ADMIN_SCOPE,
     },
     DashboardRole.RISK_ANALYST: {
-        AgentName.NEXUS: DataScope.RISK_SCOPE,
-        AgentName.FINN: DataScope.RISK_SCOPE,
-        AgentName.SHERLOCK: DataScope.RISK_SCOPE,
-        # ATLAS is denied by default for risk_analyst
+        # Phase 16.10: Denied all 5 financial tables until verified row-level
+        # analyst assignment mechanism exists. SherlockAgent class preserved.
     },
     DashboardRole.BUSINESS_ANALYST: {
         AgentName.NEXUS: DataScope.BUSINESS_SCOPE,
-        AgentName.FINN: DataScope.BUSINESS_SCOPE,
         AgentName.ATLAS: DataScope.BUSINESS_SCOPE,
-        # SHERLOCK is denied by default for business_analyst
+        # Phase 16.10: FINN (raw accounts/transactions) and SHERLOCK denied.
+        # Restricted to approved non-PII merchants catalog only.
     },
     DashboardRole.CUSTOMER: {},
     DashboardRole.UNASSIGNED: {},
@@ -64,15 +62,6 @@ DEFAULT_TOOL_POLICIES: dict[str, ToolPolicy] = {
                     {"customer_id", "segment", "risk_tier", "account_status", "created_at"}
                 ),
             ),
-            DataScope.RISK_SCOPE: FieldPolicy(
-                allowed_fields=frozenset(
-                    {"customer_id", "risk_tier", "account_status", "created_at"}
-                ),
-            ),
-            DataScope.BUSINESS_SCOPE: FieldPolicy(
-                allowed_fields=frozenset({"customer_id", "segment", "created_at"}),
-                masked_fields=frozenset({"customer_id"}),
-            ),
         },
     ),
     "get_account_balances": ToolPolicy(
@@ -86,12 +75,16 @@ DEFAULT_TOOL_POLICIES: dict[str, ToolPolicy] = {
         field_policies={
             DataScope.ADMIN_SCOPE: FieldPolicy(
                 allowed_fields=frozenset(
-                    {"account_id", "customer_id", "account_type", "balance", "currency", "status"}
-                ),
-            ),
-            DataScope.RISK_SCOPE: FieldPolicy(
-                allowed_fields=frozenset(
-                    {"account_id", "customer_id", "account_type", "balance", "currency", "status"}
+                    {
+                        "account_id",
+                        "customer_id",
+                        "account_type",
+                        "branch_city",
+                        "open_date",
+                        "balance",
+                        "currency",
+                        "status",
+                    }
                 ),
             ),
         },
@@ -106,20 +99,6 @@ DEFAULT_TOOL_POLICIES: dict[str, ToolPolicy] = {
         max_customer_ids=5,
         field_policies={
             DataScope.ADMIN_SCOPE: FieldPolicy(
-                allowed_fields=frozenset(
-                    {
-                        "transaction_id",
-                        "customer_id",
-                        "merchant_id",
-                        "amount",
-                        "currency",
-                        "category",
-                        "timestamp",
-                        "status",
-                    }
-                ),
-            ),
-            DataScope.RISK_SCOPE: FieldPolicy(
                 allowed_fields=frozenset(
                     {
                         "transaction_id",
@@ -148,19 +127,11 @@ DEFAULT_TOOL_POLICIES: dict[str, ToolPolicy] = {
                         "alert_id",
                         "customer_id",
                         "transaction_id",
-                        "severity",
-                        "indicator_type",
-                        "status",
-                        "created_at",
-                    }
-                ),
-            ),
-            DataScope.RISK_SCOPE: FieldPolicy(
-                allowed_fields=frozenset(
-                    {
-                        "alert_id",
-                        "customer_id",
-                        "transaction_id",
+                        "fraud_type",
+                        "rule_triggered",
+                        "alert_status",
+                        "loss_amount_inr",
+                        "alert_date",
                         "severity",
                         "indicator_type",
                         "status",

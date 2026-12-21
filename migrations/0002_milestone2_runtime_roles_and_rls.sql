@@ -4,7 +4,7 @@
 
 BEGIN;
 
--- 1. Least-privilege non-postgres runtime roles (no superuser, no DDL, no inheritance)
+-- 1. Least-privilege non-postgres runtime roles + separate API/worker login identities
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'nexus_api_role') THEN
@@ -13,8 +13,17 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'nexus_worker_role') THEN
         CREATE ROLE nexus_worker_role NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
     END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'nexus_api_login') THEN
+        CREATE ROLE nexus_api_login LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'nexus_worker_login') THEN
+        CREATE ROLE nexus_worker_login LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT;
+    END IF;
 END
 $$;
+
+GRANT nexus_api_role TO nexus_api_login;
+GRANT nexus_worker_role TO nexus_worker_login;
 
 -- 2. Revoke all privileges from PUBLIC and Supabase client roles
 REVOKE ALL ON SCHEMA agent_system FROM PUBLIC;
@@ -148,7 +157,7 @@ CREATE POLICY p_agent_tasks_select ON agent_system.agent_tasks
         agent_system.current_actor_is_worker()
         OR agent_system.current_actor_role() = 'admin'
         OR (
-            agent_system.current_actor_role() IN ('risk_analyst', 'business_analyst')
+            agent_system.current_actor_role() = 'business_analyst'
             AND owner_user_id = agent_system.current_actor_user_id()
             AND owner_role = agent_system.current_actor_role()
         )
@@ -158,7 +167,7 @@ DROP POLICY IF EXISTS p_agent_tasks_insert ON agent_system.agent_tasks;
 CREATE POLICY p_agent_tasks_insert ON agent_system.agent_tasks
     FOR INSERT
     WITH CHECK (
-        agent_system.current_actor_role() IN ('admin', 'risk_analyst', 'business_analyst')
+        agent_system.current_actor_role() IN ('admin', 'business_analyst')
         AND owner_user_id = agent_system.current_actor_user_id()
         AND owner_role = agent_system.current_actor_role()
     );
@@ -170,7 +179,7 @@ CREATE POLICY p_agent_tasks_update ON agent_system.agent_tasks
         agent_system.current_actor_is_worker()
         OR agent_system.current_actor_role() = 'admin'
         OR (
-            agent_system.current_actor_role() IN ('risk_analyst', 'business_analyst')
+            agent_system.current_actor_role() = 'business_analyst'
             AND owner_user_id = agent_system.current_actor_user_id()
             AND owner_role = agent_system.current_actor_role()
         )
@@ -211,7 +220,7 @@ CREATE POLICY p_action_proposals_all ON agent_system.action_proposals
         agent_system.current_actor_is_worker()
         OR agent_system.current_actor_role() = 'admin'
         OR (
-            agent_system.current_actor_role() IN ('risk_analyst', 'business_analyst')
+            agent_system.current_actor_role() = 'business_analyst'
             AND permitted_scope = agent_system.current_actor_scope()
         )
     );
@@ -223,7 +232,7 @@ CREATE POLICY p_approval_requests_all ON agent_system.approval_requests
         agent_system.current_actor_is_worker()
         OR agent_system.current_actor_role() = 'admin'
         OR (
-            agent_system.current_actor_role() IN ('risk_analyst', 'business_analyst')
+            agent_system.current_actor_role() = 'business_analyst'
             AND scope = agent_system.current_actor_scope()
         )
     );
@@ -278,10 +287,6 @@ CREATE POLICY p_audit_logs_select ON agent_system.audit_logs
     USING (
         agent_system.current_actor_is_worker()
         OR agent_system.current_actor_role() = 'admin'
-        OR (
-            agent_system.current_actor_role() = 'risk_analyst'
-            AND user_id = agent_system.current_actor_user_id()
-        )
     );
 
 COMMIT;

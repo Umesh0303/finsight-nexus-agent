@@ -64,26 +64,36 @@ class AccountAnalyzer:
         skipped = 0
 
         for row in raw_accounts:
-            balance = parse_decimal_safe(row.get("balance"))
             currency_raw = row.get("currency")
             currency = str(currency_raw).strip().upper() if currency_raw else ""
-            if balance is None or not currency or len(currency) != 3:
+            if not currency or len(currency) != 3:
                 skipped += 1
                 continue
 
+            if "balance" in row:
+                balance = parse_decimal_safe(row.get("balance"))
+                if balance is None:
+                    skipped += 1
+                    continue
+                totals_by_currency[currency] += balance
+                acc_type = str(row.get("account_type") or "unknown").strip().lower()
+                balances_by_type[f"{acc_type}:{currency}"] += balance
+
             valid_count += 1
-            totals_by_currency[currency] += balance
-            acc_type = str(row.get("account_type") or "unknown").strip().lower()
-            balances_by_type[f"{acc_type}:{currency}"] += balance
             acc_status = str(row.get("status") or "unknown").strip().lower()
             statuses[acc_status] += 1
 
         if skipped > 0:
             limitations.append(
-                f"Skipped {skipped} account record(s) due to missing/invalid balance or currency."
+                f"Skipped {skipped} account record(s) due to missing/invalid currency or balance."
+            )
+        if valid_count > 0 and not totals_by_currency:
+            limitations.append(
+                "Account balance values are not stored on public.accounts; "
+                "reporting account metadata only without inventing balances."
             )
         if valid_count == 0 and raw_accounts:
-            limitations.append("No valid account balance records remained after validation.")
+            limitations.append("No valid account records remained after validation.")
 
         summary = AccountSummary(
             account_count=valid_count,

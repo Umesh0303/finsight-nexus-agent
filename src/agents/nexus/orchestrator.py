@@ -7,7 +7,9 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from src.agents.atlas.agent import AtlasAgent
+from src.agents.atlas.data_provider import GatewayAtlasDataProvider
 from src.agents.finn.agent import FinnAgent
+from src.agents.finn.data_provider import GatewayFinancialDataProvider
 from src.agents.interfaces import SubAgentAdapter
 from src.agents.nexus.action_planner import (
     ActionPlanningError,
@@ -25,6 +27,7 @@ from src.agents.nexus.planner import TaskPlanner
 from src.agents.nexus.router import AgentRouter
 from src.agents.nexus.schemas import AggregatedTaskResult, ExecutionPlan
 from src.agents.sherlock.agent import SherlockAgent
+from src.agents.sherlock.data_provider import GatewayFraudDataProvider
 from src.api.exceptions import AuthorizationError
 from src.approvals.engine import ApprovalEngineError, HumanInTheLoopApprovalEngine
 from src.approvals.risk_policy_evaluator import (
@@ -33,8 +36,13 @@ from src.approvals.risk_policy_evaluator import (
     PolicyEvaluationStatus,
 )
 from src.approvals.schemas import ApprovalRequest
+from src.config.settings import Settings
+from src.data_access.db import PostgresDatabase
+from src.data_access.live_tool_fetchers import PostgresReadOnlyToolSource
 from src.execution.schemas import ActionProposal
 from src.identity.models import IdentityContext
+from src.integrations.gemini_client import GeminiLLMClient
+from src.integrations.interfaces import LLMClient
 from src.orchestration.execution_manager import ExecutionManager
 from src.orchestration.graph import build_nexus_graph
 from src.orchestration.state import NexusGraphState
@@ -51,6 +59,8 @@ class NexusOrchestrator:
         *,
         permission_engine: PermissionEngine,
         adapters: dict[AgentName, SubAgentAdapter] | None = None,
+        settings: Settings | None = None,
+        postgres_db: PostgresDatabase | None = None,
         max_concurrency: int = 3,
         timeout_seconds: float = 5.0,
         max_retries: int = 1,
@@ -59,11 +69,66 @@ class NexusOrchestrator:
         self._planner = TaskPlanner()
         self._router = AgentRouter(permission_engine)
         self._permission_engine = permission_engine
-        resolved_adapters: dict[AgentName, SubAgentAdapter] = adapters or {
-            AgentName.FINN: FinnAgent(permission_engine=permission_engine),
-            AgentName.SHERLOCK: SherlockAgent(permission_engine=permission_engine),
-            AgentName.ATLAS: AtlasAgent(permission_engine=permission_engine),
-        }
+        llm_client: LLMClient | None = (
+            GeminiLLMClient(settings)
+            if settings is not None and settings.gemini_api_key.get_secret_value()
+            else None
+        )
+        if adapters is not None:
+            resolved_adapters = adapters
+        elif settings is not None and settings.enable_live_agent_data:
+            if postgres_db is None:
+                raise RuntimeError(
+                    "enable_live_agent_data=True requires an initialized PostgresDatabase."
+                )
+            live_source = PostgresReadOnlyToolSource(postgres_db)
+            resolved_adapters = {
+                AgentName.FINN: FinnAgent(
+                    permission_engine=permission_engine,
+                    data_provider=GatewayFinancialDataProvider(
+                        permission_engine=permission_engine,
+                        tool_registry=live_source.as_finn_registry(),
+                        data_source="supabase_postgres",
+                        is_mock=False,
+                    ),
+                    llm_client=llm_client,
+                ),
+                AgentName.SHERLOCK: SherlockAgent(
+                    permission_engine=permission_engine,
+                    data_provider=GatewayFraudDataProvider(
+                        permission_engine=permission_engine,
+                        tool_registry=live_source.as_sherlock_registry(),
+                        data_source="supabase_postgres",
+                        is_mock=False,
+                    ),
+                    llm_client=llm_client,
+                ),
+                AgentName.ATLAS: AtlasAgent(
+                    permission_engine=permission_engine,
+                    data_provider=GatewayAtlasDataProvider(
+                        permission_engine=permission_engine,
+                        tool_registry=live_source.as_atlas_registry(),
+                        data_source="supabase_postgres",
+                        is_mock=False,
+                    ),
+                    llm_client=llm_client,
+                ),
+            }
+        else:
+            resolved_adapters = {
+                AgentName.FINN: FinnAgent(
+                    permission_engine=permission_engine,
+                    llm_client=llm_client,
+                ),
+                AgentName.SHERLOCK: SherlockAgent(
+                    permission_engine=permission_engine,
+                    llm_client=llm_client,
+                ),
+                AgentName.ATLAS: AtlasAgent(
+                    permission_engine=permission_engine,
+                    llm_client=llm_client,
+                ),
+            }
         self._execution_manager = ExecutionManager(
             adapters=resolved_adapters,
             max_concurrency=max_concurrency,

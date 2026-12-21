@@ -186,6 +186,20 @@ class GatewayFraudDataProvider:
         customer_ids: tuple[UUID, ...],
         scoped_customer_ids: tuple[UUID, ...] | None = None,
     ) -> list[dict[str, Any]]:
+        fields = (
+            _SHERLOCK_ALERT_FIELDS
+            if self._is_mock
+            else (
+                "alert_id",
+                "customer_id",
+                "transaction_id",
+                "fraud_type",
+                "rule_triggered",
+                "alert_status",
+                "loss_amount_inr",
+                "alert_date",
+            )
+        )
         return await self._gateway.invoke(
             identity=identity,
             agent_ctx=agent_ctx,
@@ -193,7 +207,7 @@ class GatewayFraudDataProvider:
                 tool_name="get_fraud_alerts",
                 operation=ToolOperation.INVESTIGATE,
                 customer_ids=customer_ids,
-                requested_fields=_SHERLOCK_ALERT_FIELDS,
+                requested_fields=fields,
                 purpose="SHERLOCK authorized fraud alert investigation",
                 scoped_customer_ids=scoped_customer_ids,
             ),
