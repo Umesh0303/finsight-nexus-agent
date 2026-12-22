@@ -59,6 +59,7 @@ async def test_admin_can_invoke_all_three_sub_agents() -> None:
         task_id=uuid4(),
         identity=_identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE),
         query="Analyze spending trends, fraud alerts, and merchant performance",
+        customer_id=uuid4(),
     )
     assert error is None
     assert status == TaskStatus.COMPLETED
@@ -220,6 +221,7 @@ async def test_exact_business_query_plan_and_result_remain_consistent() -> None:
         role=DashboardRole.ADMIN,
         scope=DataScope.ADMIN_SCOPE,
         query=query,
+        customer_id=uuid4(),
     )
     assert error is None
     assert status == TaskStatus.COMPLETED
@@ -246,6 +248,7 @@ async def test_exact_failing_query_plan_and_result_remain_consistent() -> None:
         role=DashboardRole.ADMIN,
         scope=DataScope.ADMIN_SCOPE,
         query=query,
+        customer_id=uuid4(),
     )
     assert error is None
     assert status == TaskStatus.COMPLETED
@@ -265,6 +268,7 @@ async def _run(
     role: DashboardRole,
     scope: DataScope,
     query: str,
+    customer_id: object | None = None,
 ) -> tuple[TaskStatus, object, object, str | None]:
     engine = PermissionEngine(audit_service=AuditService())
     orch = NexusOrchestrator(permission_engine=engine)
@@ -272,6 +276,7 @@ async def _run(
         task_id=uuid4(),
         identity=_identity(role, scope),
         query=query,
+        customer_id=customer_id,  # type: ignore[arg-type]
     )
 
 
@@ -282,7 +287,10 @@ async def test_admin_routes_required_scenarios(
     query: str, expected_intent: IntentCategory, expected_agents: frozenset[AgentName]
 ) -> None:
     status, plan, result, error = await _run(
-        role=DashboardRole.ADMIN, scope=DataScope.ADMIN_SCOPE, query=query
+        role=DashboardRole.ADMIN,
+        scope=DataScope.ADMIN_SCOPE,
+        query=query,
+        customer_id=uuid4(),
     )
     assert error is None, f"unexpected error: {error}"
     assert status == TaskStatus.COMPLETED

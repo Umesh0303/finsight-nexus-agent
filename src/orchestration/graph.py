@@ -95,22 +95,18 @@ def build_nexus_graph(
     async def aggregate_and_validate(state: NexusGraphState) -> dict[str, Any]:
         identity = state.get("identity")
         corr_id = identity.request_id if identity is not None else None
-        all_failed = bool(state.get("agent_responses")) and all(
-            r.execution_status != "success" for r in state.get("agent_responses", [])
-        )
-        if state["plan"].denied_agents and not state["plan"].selected_agents:
-            final_status = TaskStatus.REJECTED
-        elif all_failed:
-            final_status = TaskStatus.FAILED
-        else:
-            final_status = TaskStatus.COMPLETED
         aggregated = aggregator.aggregate(
             plan=state["plan"],
             responses=state.get("agent_responses", []),
             correlation_id=corr_id,
-            final_status=final_status,
+            final_status=None,
             started_at=state.get("started_at"),
             completed_at=datetime.now(UTC),
+        )
+        final_status = (
+            aggregated.execution_trace.orchestration_status
+            if aggregated.execution_trace is not None
+            else TaskStatus.COMPLETED
         )
         return {
             "aggregated_result": aggregated,

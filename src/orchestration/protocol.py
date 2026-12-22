@@ -72,7 +72,9 @@ class AgentResponseEnvelope(BaseModel):
     task_id: UUID
     correlation_id: str = Field(..., min_length=1, max_length=128)
     agent_name: AgentName
-    execution_status: Literal["success", "failed", "timeout", "cancelled"]
+    execution_status: Literal[
+        "success", "skipped", "blocked", "partial", "failed", "timeout", "cancelled"
+    ]
     findings: list[str] = Field(default_factory=list)
     metrics: dict[str, Any] = Field(default_factory=dict)
     evidence_references: list[str] = Field(default_factory=list)

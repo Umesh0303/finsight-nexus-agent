@@ -131,7 +131,10 @@ async def test_admin_and_business_analyst_retain_approved_task_access() -> None:
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         r_admin = await client.post(
             "/api/v1/agent/tasks",
-            json={"query": "Analyze spending trends and fraud alerts"},
+            json={
+                "query": "Analyze spending trends and fraud alerts",
+                "customer_id": str(uuid4()),
+            },
             headers={"Authorization": f"Bearer {_mint(admin_id)}"},
         )
         assert r_admin.status_code == 202

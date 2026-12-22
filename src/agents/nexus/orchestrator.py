@@ -131,6 +131,7 @@ class NexusOrchestrator:
             }
         self._execution_manager = ExecutionManager(
             adapters=resolved_adapters,
+            audit_service=getattr(permission_engine, "_audit", None),
             max_concurrency=max_concurrency,
             timeout_seconds=timeout_seconds,
             max_retries=max_retries,

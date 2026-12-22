@@ -86,6 +86,7 @@ async def test_worker_claims_revalidates_and_completes_task_with_fencing() -> No
             owner_user_id=user_id,
             owner_role=DashboardRole.ADMIN.value,
             query="Investigate suspicious fraud velocity alerts",
+            customer_id=uuid4(),
             status=TaskStatus.RUNNING,
         ),
         fencing_token=7,

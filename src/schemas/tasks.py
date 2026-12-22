@@ -31,6 +31,8 @@ class TaskStatus(StrEnum):
     RUNNING = "running"
     AWAITING_APPROVAL = "awaiting_approval"
     COMPLETED = "completed"
+    PARTIAL = "partial"
+    BLOCKED = "blocked"
     FAILED = "failed"
     REJECTED = "rejected"
     CANCELLED = "cancelled"

@@ -147,6 +147,7 @@ async def test_audit_concurrent_graph_tasks_are_isolated() -> None:
             task_id=t1,
             identity=admin_id,
             query="Check fraud alerts and merchant revenue",
+            customer_id=uuid4(),
         ),
         orch.run_task(
             task_id=t2,
@@ -541,7 +542,10 @@ async def test_remediation_task_cancellation_api_and_audit_events() -> None:
         ) as fast_client:
             r_fast = await fast_client.post(
                 "/api/v1/agent/tasks",
-                json={"query": "Investigate fraud alerts"},
+                json={
+                    "query": "Investigate fraud alerts",
+                    "customer_id": "11111111-1111-1111-1111-111111111111",
+                },
                 headers={"Authorization": f"Bearer {_mint(fast_admin)}"},
             )
             fast_id = r_fast.json()["request_id"]

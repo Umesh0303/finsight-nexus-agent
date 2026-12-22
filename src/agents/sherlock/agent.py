@@ -79,7 +79,7 @@ class SherlockAgent:
             duration_ms = round((time.perf_counter() - start) * 1000, 3)
             return SubAgentResponse(
                 agent_name=AgentName.SHERLOCK,
-                execution_status="success",
+                execution_status="skipped",
                 findings=[],
                 evidence_references=[],
                 metrics={},
@@ -93,6 +93,10 @@ class SherlockAgent:
                 ],
                 execution_duration_ms=duration_ms,
                 is_mock=self._provider.is_mock,
+                invoked_tools=[],
+                successful_tool_count=0,
+                failed_tool_count=0,
+                skip_or_block_reason="missing_customer_id",
             )
 
         try:
@@ -106,10 +110,11 @@ class SherlockAgent:
             duration_ms = round((time.perf_counter() - start) * 1000, 3)
             return SubAgentResponse(
                 agent_name=AgentName.SHERLOCK,
-                execution_status="failed",
+                execution_status="blocked",
                 limitations=[f"{exc.error_code}: {exc.message}"],
                 execution_duration_ms=duration_ms,
                 is_mock=self._provider.is_mock,
+                skip_or_block_reason=exc.error_code,
             )
 
         duration_ms = round((time.perf_counter() - start) * 1000, 3)
@@ -144,6 +149,9 @@ class SherlockAgent:
             limitations=inv.limitations,
             execution_duration_ms=duration_ms,
             is_mock=inv.is_mock,
+            invoked_tools=["get_transaction_history", "get_fraud_alerts"],
+            successful_tool_count=2 if inv.status == "success" else 0,
+            failed_tool_count=0 if inv.status == "success" else 1,
         )
 
     async def investigate(

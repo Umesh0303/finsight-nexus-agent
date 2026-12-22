@@ -116,6 +116,7 @@ class TestNexusMultiAgentReliability:
                 "Analyze customer spending summary, investigate fraud velocity anomalies, "
                 "and evaluate merchant revenue KPIs"
             ),
+            customer_id=uuid4(),
         )
         assert error is None
         assert status == TaskStatus.COMPLETED
@@ -147,13 +148,14 @@ class TestNexusMultiAgentReliability:
             task_id=uuid4(),
             identity=admin,
             query="Summarize spending and investigate fraud anomalies",
+            customer_id=uuid4(),
         )
         assert result is not None
         assert AgentName.SHERLOCK in result.failed_agents
         assert AgentName.SHERLOCK not in result.successful_agents
         assert AgentName.FINN in result.successful_agents
         assert result.partial_success is True
-        assert status == TaskStatus.COMPLETED
+        assert status == TaskStatus.PARTIAL
         # Non-timeout exception fails fast on first attempt (no retry amplification)
         assert failing_sherlock.calls == 1
 

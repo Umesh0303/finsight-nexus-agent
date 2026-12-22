@@ -45,7 +45,8 @@ def test_orchestrator_trace_and_distinct_events_vs_result_endpoints() -> None:
                 "query": (
                     "Analyze monthly account balances, investigate fraud alerts, "
                     "and summarize merchant business revenue trends."
-                )
+                ),
+                "customer_id": str(uuid4()),
             },
         )
         assert submit.status_code == 202

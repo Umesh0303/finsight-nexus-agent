@@ -298,12 +298,13 @@ class TestGeminiAndRAGFaultInjection:
                 task_id=uuid4(),
                 identity=_identity(),
                 query="Summarize spending and investigate fraud velocity",
+                customer_id=uuid4(),
             )
         assert calls == 1
         assert result is not None
         assert AgentName.FINN in result.failed_agents
         assert AgentName.SHERLOCK in result.successful_agents
-        assert status == TaskStatus.COMPLETED
+        assert status == TaskStatus.PARTIAL
 
     @pytest.mark.asyncio
     async def test_cancellation_during_external_call_and_lifespan_shutdown(self) -> None:

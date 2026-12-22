@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from src.agents.nexus.schemas import (
     AggregatedTaskResult,
     ConflictItem,
+    ExecutionMetrics,
     ExecutionPlan,
     IntentCategory,
     OrchestratorExecutionTrace,
@@ -52,7 +53,11 @@ class ResultAggregator:
         limitations: list[str] = []
         confidences: list[float] = []
         successful_agents: list[AgentName] = []
+        skipped_agents: list[AgentName] = []
+        blocked_agents: list[AgentName] = []
         failed_agents: list[AgentName] = []
+        successful_tool_count = 0
+        failed_tool_count = 0
         has_failure = False
         data_sources: dict[str, str] = {}
         validation_issues: list[dict[str, Any]] = []
@@ -126,12 +131,28 @@ class ResultAggregator:
                 )
                 continue
 
-            if normalized.execution_status != "success":
+            if normalized.execution_status == "skipped":
+                skipped_agents.append(normalized.agent_name)
+                limitations.extend(normalized.limitations)
+                continue
+
+            if normalized.execution_status == "blocked":
+                blocked_agents.append(normalized.agent_name)
+                limitations.extend(normalized.limitations)
+                continue
+
+            if normalized.execution_status not in {"success", "partial"}:
+                has_failure = True
                 failed_agents.append(normalized.agent_name)
+                if isinstance(raw_resp, SubAgentResponse):
+                    failed_tool_count += raw_resp.failed_tool_count
                 limitations.extend(normalized.limitations)
                 continue
 
             successful_agents.append(normalized.agent_name)
+            if isinstance(raw_resp, SubAgentResponse):
+                successful_tool_count += raw_resp.successful_tool_count
+                failed_tool_count += raw_resp.failed_tool_count
             validated_outputs.append(normalized)
             data_sources[normalized.agent_name.value] = normalized.data_source
             confidences.append(normalized.confidence)
@@ -169,18 +190,49 @@ class ResultAggregator:
                 metrics[normalized.agent_name.value] = dict(parsed.metrics)
 
         conflicts = self._detect_conflicts(validated_outputs)
-        overall_confidence = round(sum(confidences) / len(confidences), 3) if confidences else 0.0
-        if conflicts and overall_confidence > 0.0:
-            overall_confidence = round(max(0.1, overall_confidence - 0.15), 3)
+        finding_confidence = (
+            round(sum(confidences) / len(confidences), 3) if confidences else 0.0
+        )
+        if conflicts and finding_confidence > 0.0:
+            finding_confidence = round(max(0.1, finding_confidence - 0.15), 3)
+        overall_confidence = finding_confidence
 
         resolved_status = final_status
         if resolved_status is None:
             if plan.denied_agents and not plan.selected_agents:
                 resolved_status = TaskStatus.REJECTED
+            elif (
+                responses
+                and not successful_agents
+                and (blocked_agents or skipped_agents)
+                and not failed_agents
+            ):
+                resolved_status = TaskStatus.BLOCKED
             elif responses and not successful_agents:
                 resolved_status = TaskStatus.FAILED
+            elif successful_agents and (
+                skipped_agents or blocked_agents or failed_agents or has_failure
+            ):
+                resolved_status = TaskStatus.PARTIAL
             else:
                 resolved_status = TaskStatus.COMPLETED
+
+        selected_count = len(plan.selected_agents)
+        started_count = len(responses)
+        completed_count = len(successful_agents)
+        success_rate = round(completed_count / selected_count, 3) if selected_count > 0 else 0.0
+        exec_metrics = ExecutionMetrics(
+            selected_agent_count=selected_count,
+            started_agent_count=started_count,
+            completed_agent_count=completed_count,
+            skipped_agent_count=len(skipped_agents),
+            blocked_agent_count=len(blocked_agents),
+            failed_agent_count=len(failed_agents),
+            successful_tool_count=successful_tool_count,
+            failed_tool_count=failed_tool_count,
+            agent_execution_success_rate=success_rate,
+            finding_confidence=finding_confidence,
+        )
 
         trace = OrchestratorExecutionTrace(
             orchestrator=AgentName.NEXUS,
@@ -188,6 +240,8 @@ class ResultAggregator:
             selected_sub_agents=list(plan.selected_agents),
             execution_strategy=plan.execution_strategy,
             successful_agents=list(successful_agents),
+            skipped_agents=list(skipped_agents),
+            blocked_agents=list(blocked_agents),
             failed_agents=list(failed_agents),
             started_at=started_at,
             completed_at=completed_at or datetime.now(UTC),
@@ -198,6 +252,8 @@ class ResultAggregator:
             intent=plan.intent,
             selected_agents=plan.selected_agents,
             successful_agents=successful_agents,
+            skipped_agents=skipped_agents,
+            blocked_agents=blocked_agents,
             failed_agents=failed_agents,
             execution_strategy=plan.execution_strategy,
             findings=findings,
@@ -210,9 +266,16 @@ class ResultAggregator:
             validation_issues=validation_issues,
             overall_confidence=overall_confidence,
             limitations=limitations,
-            partial_success=bool(successful_agents) and (has_failure or bool(failed_agents)),
+            partial_success=bool(successful_agents)
+            and (
+                has_failure
+                or bool(failed_agents)
+                or bool(skipped_agents)
+                or bool(blocked_agents)
+            ),
             contains_mock_data=any(r.is_mock for r in validated_outputs),
             execution_trace=trace,
+            execution_metrics=exec_metrics,
         )
 
     def _detect_conflicts(self, outputs: list[NormalizedAgentOutput]) -> list[ConflictItem]:

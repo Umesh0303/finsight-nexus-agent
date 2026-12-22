@@ -76,10 +76,11 @@ class AtlasAgent:
             duration_ms = round((time.perf_counter() - start) * 1000, 3)
             return SubAgentResponse(
                 agent_name=AgentName.ATLAS,
-                execution_status="failed",
+                execution_status="blocked",
                 limitations=[exc.message],
                 execution_duration_ms=duration_ms,
                 is_mock=self._provider.is_mock,
+                skip_or_block_reason=exc.error_code,
             )
 
         duration_ms = round((time.perf_counter() - start) * 1000, 3)
@@ -95,6 +96,9 @@ class AtlasAgent:
             limitations=analysis.limitations,
             execution_duration_ms=duration_ms,
             is_mock=analysis.is_mock,
+            invoked_tools=["get_merchant_analytics", "get_customer_segmentation"],
+            successful_tool_count=2 if analysis.status == "success" else 0,
+            failed_tool_count=0 if analysis.status == "success" else 1,
         )
 
     async def analyze(

@@ -34,7 +34,9 @@ class NormalizedAgentOutput(BaseModel):
     task_id: UUID
     correlation_id: str
     agent_name: AgentName
-    execution_status: Literal["success", "failed", "timeout", "cancelled"]
+    execution_status: Literal[
+        "success", "skipped", "blocked", "partial", "failed", "timeout", "cancelled"
+    ]
     intent: str | None = None
     findings: list[str] = Field(default_factory=list)
     metrics: dict[str, NormalizedMetric] = Field(default_factory=dict)

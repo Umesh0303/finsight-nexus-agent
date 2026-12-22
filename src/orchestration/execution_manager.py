@@ -4,7 +4,7 @@ import asyncio
 import time
 from collections import OrderedDict
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from src.agents.interfaces import SubAgentAdapter
@@ -14,6 +14,8 @@ from src.agents.nexus.schemas import (
     SubAgentResponse,
     SubAgentTaskInput,
 )
+from src.audit.models import AuditEventType
+from src.audit.service import AuditService
 from src.orchestration.protocol import (
     AgentRequestEnvelope,
     AgentResponseEnvelope,
@@ -21,6 +23,7 @@ from src.orchestration.protocol import (
 )
 from src.permissions.models import AgentExecutionContext
 from src.schemas.tasks import AgentName
+from src.tools.gateway import bind_active_task_id, reset_active_task_id
 
 
 class RetryableAgentError(RuntimeError):
@@ -34,12 +37,14 @@ class ExecutionManager:
         self,
         *,
         adapters: dict[AgentName, SubAgentAdapter],
+        audit_service: AuditService | None = None,
         max_concurrency: int = 3,
         timeout_seconds: float = 5.0,
         max_retries: int = 1,
         max_cached_results: int = 1000,
     ) -> None:
         self._adapters = adapters
+        self._audit = audit_service
         self._max_concurrency = max(1, max_concurrency)
         self._timeout_seconds = timeout_seconds
         self._max_retries = max(0, max_retries)
@@ -273,6 +278,35 @@ class ExecutionManager:
                 self._completed_results.popitem(last=False)
         return result
 
+    async def _record_agent_event(
+        self,
+        *,
+        task: SubAgentTaskInput,
+        event_type: AuditEventType,
+        access_decision: Literal["ALLOW", "DENY", "INFO"],
+        execution_status: str,
+        reason_code: str,
+        successful_tool_count: int = 0,
+        failed_tool_count: int = 0,
+    ) -> None:
+        if self._audit is None or task.identity is None:
+            return
+        await self._audit.record(
+            request_id=task.identity.request_id,
+            event_type=event_type,
+            access_decision=access_decision,
+            reason_code=reason_code,
+            user_id=task.identity.user_id,
+            canonical_role=task.identity.role.value,
+            metadata={
+                "task_id": str(task.task_id),
+                "agent_name": task.target_agent.value,
+                "execution_status": execution_status,
+                "successful_tool_count": successful_tool_count,
+                "failed_tool_count": failed_tool_count,
+            },
+        )
+
     async def _run_with_retries(
         self,
         task: SubAgentTaskInput,
@@ -283,37 +317,86 @@ class ExecutionManager:
         last_error: str | None = None
         attempts = self._max_retries + 1
 
-        for attempt in range(attempts):
-            try:
-                return await asyncio.wait_for(
-                    adapter.execute(task, agent_ctx),
-                    timeout=self._timeout_seconds,
-                )
-            except TimeoutError:
-                duration_ms = round((time.perf_counter() - start) * 1000, 3)
-                return SubAgentResponse(
-                    agent_name=task.target_agent,
-                    execution_status="timeout",
-                    limitations=[
-                        f"Agent '{task.target_agent.value}' timed out after "
-                        f"{self._timeout_seconds}s."
-                    ],
-                    execution_duration_ms=duration_ms,
-                    is_mock=True,
-                )
-            except asyncio.CancelledError:
-                # Never swallow or retry cancellation; propagate to halt workflow
-                raise
-            except RetryableAgentError as exc:
-                last_error = str(exc)
-                if attempt + 1 < attempts:
-                    await asyncio.sleep(0.01)
-                    continue
-            except Exception as exc:
-                last_error = f"{type(exc).__name__}: {exc}"
-                break
+        await self._record_agent_event(
+            task=task,
+            event_type=AuditEventType.AGENT_STARTED,
+            access_decision="ALLOW",
+            execution_status="running",
+            reason_code="agent_started",
+        )
+        task_token = bind_active_task_id(task.task_id)
+        try:
+            for attempt in range(attempts):
+                try:
+                    resp = await asyncio.wait_for(
+                        adapter.execute(task, agent_ctx),
+                        timeout=self._timeout_seconds,
+                    )
+                    ev_type: AuditEventType
+                    decision: Literal["ALLOW", "DENY", "INFO"]
+                    if resp.execution_status == "skipped":
+                        ev_type = AuditEventType.AGENT_SKIPPED
+                        decision = "INFO"
+                    elif resp.execution_status == "blocked":
+                        ev_type = AuditEventType.AGENT_BLOCKED
+                        decision = "DENY"
+                    elif resp.execution_status in {"success", "partial"}:
+                        ev_type = AuditEventType.AGENT_COMPLETED
+                        decision = "ALLOW"
+                    else:
+                        ev_type = AuditEventType.AGENT_FAILED
+                        decision = "INFO"
+                    await self._record_agent_event(
+                        task=task,
+                        event_type=ev_type,
+                        access_decision=decision,
+                        execution_status=resp.execution_status,
+                        reason_code=resp.skip_or_block_reason or f"agent_{resp.execution_status}",
+                        successful_tool_count=resp.successful_tool_count,
+                        failed_tool_count=resp.failed_tool_count,
+                    )
+                    return resp
+                except TimeoutError:
+                    duration_ms = round((time.perf_counter() - start) * 1000, 3)
+                    await self._record_agent_event(
+                        task=task,
+                        event_type=AuditEventType.AGENT_FAILED,
+                        access_decision="INFO",
+                        execution_status="timeout",
+                        reason_code="agent_timeout",
+                    )
+                    return SubAgentResponse(
+                        agent_name=task.target_agent,
+                        execution_status="timeout",
+                        limitations=[
+                            f"Agent '{task.target_agent.value}' timed out after "
+                            f"{self._timeout_seconds}s."
+                        ],
+                        execution_duration_ms=duration_ms,
+                        is_mock=True,
+                    )
+                except asyncio.CancelledError:
+                    # Never swallow or retry cancellation; propagate to halt workflow
+                    raise
+                except RetryableAgentError as exc:
+                    last_error = str(exc)
+                    if attempt + 1 < attempts:
+                        await asyncio.sleep(0.01)
+                        continue
+                except Exception as exc:
+                    last_error = f"{type(exc).__name__}: {exc}"
+                    break
+        finally:
+            reset_active_task_id(task_token)
 
         duration_ms = round((time.perf_counter() - start) * 1000, 3)
+        await self._record_agent_event(
+            task=task,
+            event_type=AuditEventType.AGENT_FAILED,
+            access_decision="INFO",
+            execution_status="failed",
+            reason_code="agent_execution_failed",
+        )
         return SubAgentResponse(
             agent_name=task.target_agent,
             execution_status="failed",

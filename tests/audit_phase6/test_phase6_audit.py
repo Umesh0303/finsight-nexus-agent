@@ -232,7 +232,7 @@ async def test_audit_atlas_failure_does_not_corrupt_finn() -> None:
         query="Analyze spending and merchant performance",
         customer_id=uuid4(),
     )
-    assert status == TaskStatus.COMPLETED
+    assert status == TaskStatus.PARTIAL
     assert result is not None
     assert result.partial_success is True
     assert any(f["source_agent"] == "finn" for f in result.findings)

@@ -177,13 +177,15 @@ async def _execute_task_in_background(
             return
         event_type = (
             AuditEventType.TASK_COMPLETED
-            if final_status == TaskStatus.COMPLETED
+            if final_status in {TaskStatus.COMPLETED, TaskStatus.PARTIAL}
             else AuditEventType.TASK_FAILED
         )
         await audit_service.record(
             request_id=identity.request_id,
             event_type=event_type,
-            access_decision="ALLOW" if final_status == TaskStatus.COMPLETED else "INFO",
+            access_decision="ALLOW"
+            if final_status in {TaskStatus.COMPLETED, TaskStatus.PARTIAL}
+            else "INFO",
             reason_code=f"task_{final_status.value}",
             user_id=identity.user_id,
             canonical_role=identity.role.value,
@@ -387,7 +389,13 @@ async def cancel_agent_task(
         identity,
     )
 
-    if record.status in {TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.REJECTED}:
+    if record.status in {
+        TaskStatus.COMPLETED,
+        TaskStatus.PARTIAL,
+        TaskStatus.BLOCKED,
+        TaskStatus.FAILED,
+        TaskStatus.REJECTED,
+    }:
         raise AppError(
             f"Cannot cancel task in terminal status '{record.status.value}'.",
             status_code=status.HTTP_409_CONFLICT,

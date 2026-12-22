@@ -51,7 +51,9 @@ class SubAgentResponse(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     agent_name: AgentName
-    execution_status: Literal["success", "failed", "timeout", "cancelled"]
+    execution_status: Literal[
+        "success", "skipped", "blocked", "partial", "failed", "timeout", "cancelled"
+    ]
     findings: list[str] = Field(default_factory=list)
     evidence_references: list[str] = Field(default_factory=list)
     metrics: dict[str, float | int | str] = Field(default_factory=dict)
@@ -60,6 +62,10 @@ class SubAgentResponse(BaseModel):
     limitations: list[str] = Field(default_factory=list)
     execution_duration_ms: float = Field(default=0.0, ge=0.0)
     is_mock: bool = True
+    invoked_tools: list[str] = Field(default_factory=list)
+    successful_tool_count: int = Field(default=0, ge=0)
+    failed_tool_count: int = Field(default=0, ge=0)
+    skip_or_block_reason: str | None = None
 
 
 class ExecutionPlan(BaseModel):
@@ -89,6 +95,23 @@ class ConflictItem(BaseModel):
     severity: Literal["low", "medium", "high"] = "medium"
 
 
+class ExecutionMetrics(BaseModel):
+    """Separated execution, tool-invocation, and confidence measurements."""
+
+    model_config = ConfigDict(frozen=True)
+
+    selected_agent_count: int = Field(default=0, ge=0)
+    started_agent_count: int = Field(default=0, ge=0)
+    completed_agent_count: int = Field(default=0, ge=0)
+    skipped_agent_count: int = Field(default=0, ge=0)
+    blocked_agent_count: int = Field(default=0, ge=0)
+    failed_agent_count: int = Field(default=0, ge=0)
+    successful_tool_count: int = Field(default=0, ge=0)
+    failed_tool_count: int = Field(default=0, ge=0)
+    agent_execution_success_rate: float = Field(default=0.0, ge=0.0, le=1.0)
+    finding_confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+
+
 class OrchestratorExecutionTrace(BaseModel):
     """Explicit orchestration trace identifying NEXUS and sub-agent execution."""
 
@@ -99,6 +122,8 @@ class OrchestratorExecutionTrace(BaseModel):
     selected_sub_agents: list[AgentName] = Field(default_factory=list)
     execution_strategy: ExecutionStrategy
     successful_agents: list[AgentName] = Field(default_factory=list)
+    skipped_agents: list[AgentName] = Field(default_factory=list)
+    blocked_agents: list[AgentName] = Field(default_factory=list)
     failed_agents: list[AgentName] = Field(default_factory=list)
     started_at: datetime | None = None
     completed_at: datetime | None = None
@@ -111,6 +136,8 @@ class AggregatedTaskResult(BaseModel):
     intent: IntentCategory
     selected_agents: list[AgentName]
     successful_agents: list[AgentName] = Field(default_factory=list)
+    skipped_agents: list[AgentName] = Field(default_factory=list)
+    blocked_agents: list[AgentName] = Field(default_factory=list)
     failed_agents: list[AgentName] = Field(default_factory=list)
     execution_strategy: ExecutionStrategy
     findings: list[dict[str, Any]] = Field(default_factory=list)
@@ -126,3 +153,4 @@ class AggregatedTaskResult(BaseModel):
     partial_success: bool = False
     contains_mock_data: bool = True
     execution_trace: OrchestratorExecutionTrace | None = None
+    execution_metrics: ExecutionMetrics | None = None
