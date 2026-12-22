@@ -21,7 +21,7 @@ class NexusGraphState(TypedDict, total=False):
     task_id: UUID
     identity: IdentityContext
     query: str
-    customer_id: UUID | None
+    customer_id: str | UUID | None
     intent: IntentCategory
     candidate_agents: list[AgentName]
     plan: ExecutionPlan

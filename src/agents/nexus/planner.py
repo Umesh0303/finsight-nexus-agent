@@ -23,7 +23,7 @@ class TaskPlanner:
         query: str,
         intent: IntentCategory,
         candidate_agents: list[AgentName],
-        customer_id: UUID | None = None,
+        customer_id: str | UUID | None = None,
     ) -> ExecutionPlan:
         """Create an ExecutionPlan with strategy and dependency metadata."""
         if not candidate_agents:

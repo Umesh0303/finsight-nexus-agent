@@ -51,7 +51,7 @@ class SyntheticAtlasFixtureSource:
     """Deterministic synthetic merchant & segment fixtures for Phase 6 testing."""
 
     async def fetch_merchant_analytics(
-        self, customer_ids: tuple[UUID, ...], fields: tuple[str, ...]
+        self, customer_ids: tuple[str | UUID, ...], fields: tuple[str, ...]
     ) -> list[dict[str, Any]]:
         _ = (customer_ids, fields)
         return [
@@ -79,7 +79,7 @@ class SyntheticAtlasFixtureSource:
         ]
 
     async def fetch_customer_segmentation(
-        self, customer_ids: tuple[UUID, ...], fields: tuple[str, ...]
+        self, customer_ids: tuple[str | UUID, ...], fields: tuple[str, ...]
     ) -> list[dict[str, Any]]:
         _ = (customer_ids, fields)
         return [

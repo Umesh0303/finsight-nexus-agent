@@ -5,7 +5,7 @@ single worker process and do not support distributed multi-worker cancellation.
 """
 
 import asyncio
-from typing import Annotated
+from typing import Annotated, Protocol
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, status
@@ -20,7 +20,7 @@ from src.api.dependencies import (
     get_task_repository,
     require_dashboard_roles,
 )
-from src.api.exceptions import AppError, ResourceNotFoundError
+from src.api.exceptions import AppError, AuthorizationError, ResourceNotFoundError
 from src.audit.models import AuditEventType
 from src.audit.service import AuditService
 from src.config.logging import get_logger
@@ -56,7 +56,7 @@ async def _execute_task_in_background(
     task_id: UUID,
     identity: IdentityContext,
     query: str,
-    customer_id: UUID | None,
+    customer_id: str | UUID | None,
     token: str,
     identity_service: IdentityService,
     orchestrator: NexusOrchestrator,
@@ -264,6 +264,68 @@ def _to_status_response(record: TaskRecord) -> AgentTaskStatusResponse:
     )
 
 
+class CustomerLookupProtocol(Protocol):
+    """Authoritative server-side customer existence and scope verifier."""
+
+    async def customer_exists(
+        self, *, customer_id: str, identity: IdentityContext
+    ) -> bool: ...
+
+
+def get_customer_lookup(request: Request) -> CustomerLookupProtocol | None:
+    """Return optional authoritative customer lookup when overridden or live-DB enabled."""
+    override = getattr(request.app.state, "customer_lookup", None)
+    if override is not None:
+        return override  # type: ignore[no-any-return]
+    return None
+
+
+async def _authorize_requested_customer_id(
+    *,
+    identity: IdentityContext,
+    customer_id: str | UUID | None,
+    audit_service: AuditService,
+    customer_lookup: CustomerLookupProtocol | None = None,
+) -> str | UUID | None:
+    """Validate that the caller's server-resolved role permits task-level customer_id."""
+    if customer_id is None:
+        return None
+    if identity.role not in {DashboardRole.ADMIN, DashboardRole.BUSINESS_ANALYST}:
+        await audit_service.record(
+            request_id=identity.request_id,
+            event_type=AuditEventType.INVALID_CUSTOMER_SCOPE,
+            access_decision="DENY",
+            reason_code="customer_scope_not_authorized",
+            user_id=identity.user_id,
+            canonical_role=identity.role.value,
+            metadata={"has_customer_id": True},
+        )
+        raise AuthorizationError(
+            f"Role '{identity.role.value}' is not authorized to supply a customer_id.",
+            error_code="customer_scope_not_authorized",
+        )
+    if customer_lookup is not None:
+        exists = await customer_lookup.customer_exists(
+            customer_id=str(customer_id),
+            identity=identity,
+        )
+        if not exists:
+            await audit_service.record(
+                request_id=identity.request_id,
+                event_type=AuditEventType.INVALID_CUSTOMER_SCOPE,
+                access_decision="DENY",
+                reason_code="customer_not_found_or_unauthorized",
+                user_id=identity.user_id,
+                canonical_role=identity.role.value,
+                metadata={"has_customer_id": True},
+            )
+            raise AuthorizationError(
+                "Requested customer_id was not found or is not authorized.",
+                error_code="customer_not_found_or_unauthorized",
+            )
+    return customer_id
+
+
 @router.post(
     "",
     response_model=AgentTaskSubmissionResponse,
@@ -280,13 +342,20 @@ async def submit_agent_task(
     orchestrator: Annotated[NexusOrchestrator, Depends(get_nexus_orchestrator)],
     audit_service: Annotated[AuditService, Depends(get_audit_service)],
     settings: Annotated[Settings, Depends(get_settings)],
+    customer_lookup: Annotated[CustomerLookupProtocol | None, Depends(get_customer_lookup)],
 ) -> AgentTaskSubmissionResponse:
     """Create an async NEXUS task and return its tracking ID immediately."""
+    authorized_customer_id = await _authorize_requested_customer_id(
+        identity=identity,
+        customer_id=payload.customer_id,
+        audit_service=audit_service,
+        customer_lookup=customer_lookup,
+    )
     record, is_new = await task_repo.create_task(
         owner_user_id=identity.user_id,
         owner_role=identity.role.value,
         query=payload.query,
-        customer_id=payload.customer_id,
+        customer_id=authorized_customer_id,
         idempotency_key=payload.idempotency_key,
     )
 
@@ -301,6 +370,7 @@ async def submit_agent_task(
             metadata={
                 "task_id": str(record.task_id),
                 "task_execution_mode": settings.task_execution_mode,
+                "has_customer_id": authorized_customer_id is not None,
             },
         )
         if settings.task_execution_mode == "inline":
@@ -318,7 +388,7 @@ async def submit_agent_task(
                     task_id=record.task_id,
                     identity=identity,
                     query=payload.query,
-                    customer_id=payload.customer_id,
+                    customer_id=authorized_customer_id,
                     token=token,
                     identity_service=identity_service,
                     orchestrator=orchestrator,

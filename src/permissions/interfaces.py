@@ -15,7 +15,7 @@ class DataAccessRequest:
     user: AuthenticatedUser
     agent: AgentName
     tool_name: str
-    customer_ids: tuple[UUID, ...]
+    customer_ids: tuple[str | UUID, ...]
     requested_fields: tuple[str, ...]
     scope_hint: str | None = None
 

@@ -16,7 +16,7 @@ from src.permissions.policies import ROLE_AGENT_SCOPE_MATRIX
 from src.schemas.tasks import AgentName, TaskStatus
 
 
-def compute_task_payload_fingerprint(*, query: str, customer_id: UUID | None) -> str:
+def compute_task_payload_fingerprint(*, query: str, customer_id: str | UUID | None) -> str:
     """Compute a deterministic SHA-256 fingerprint for idempotency payload comparison."""
     canonical = json.dumps(
         {
@@ -36,7 +36,7 @@ class TaskRecord(BaseModel):
     owner_user_id: UUID
     owner_role: str
     query: str
-    customer_id: UUID | None = None
+    customer_id: str | UUID | None = None
     idempotency_key: str | None = None
     payload_fingerprint: str = ""
     status: TaskStatus = TaskStatus.QUEUED
@@ -119,7 +119,7 @@ class TaskRepository(Protocol):
         owner_user_id: UUID,
         owner_role: str,
         query: str,
-        customer_id: UUID | None = None,
+        customer_id: str | UUID | None = None,
         idempotency_key: str | None = None,
     ) -> tuple[TaskRecord, bool]: ...
 
@@ -163,7 +163,7 @@ class InMemoryTaskRepository:
         owner_user_id: UUID,
         owner_role: str,
         query: str,
-        customer_id: UUID | None = None,
+        customer_id: str | UUID | None = None,
         idempotency_key: str | None = None,
     ) -> tuple[TaskRecord, bool]:
         """Create a task atomically or return existing task if key & payload match."""

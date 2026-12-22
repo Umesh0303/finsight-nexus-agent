@@ -68,8 +68,8 @@ class FinancialDataProvider(Protocol):
         *,
         identity: IdentityContext,
         agent_ctx: AgentExecutionContext,
-        customer_ids: tuple[UUID, ...],
-        scoped_customer_ids: tuple[UUID, ...] | None = None,
+        customer_ids: tuple[str | UUID, ...],
+        scoped_customer_ids: tuple[str | UUID, ...] | None = None,
     ) -> list[dict[str, Any]]: ...
 
     async def fetch_transactions(
@@ -77,8 +77,8 @@ class FinancialDataProvider(Protocol):
         *,
         identity: IdentityContext,
         agent_ctx: AgentExecutionContext,
-        customer_ids: tuple[UUID, ...],
-        scoped_customer_ids: tuple[UUID, ...] | None = None,
+        customer_ids: tuple[str | UUID, ...],
+        scoped_customer_ids: tuple[str | UUID, ...] | None = None,
     ) -> list[dict[str, Any]]: ...
 
 
@@ -89,7 +89,7 @@ class SyntheticFinancialFixtureSource:
         self._now = reference_now or datetime(2026, 12, 12, 12, 0, 0, tzinfo=UTC)
 
     async def fetch_accounts(
-        self, customer_ids: tuple[UUID, ...], fields: tuple[str, ...]
+        self, customer_ids: tuple[str | UUID, ...], fields: tuple[str, ...]
     ) -> list[dict[str, Any]]:
         _ = fields
         cid = str(customer_ids[0]) if customer_ids else "unknown"
@@ -113,7 +113,7 @@ class SyntheticFinancialFixtureSource:
         ]
 
     async def fetch_transactions(
-        self, customer_ids: tuple[UUID, ...], fields: tuple[str, ...]
+        self, customer_ids: tuple[str | UUID, ...], fields: tuple[str, ...]
     ) -> list[dict[str, Any]]:
         _ = fields
         cid = str(customer_ids[0]) if customer_ids else "unknown"
@@ -199,8 +199,8 @@ class GatewayFinancialDataProvider:
         *,
         identity: IdentityContext,
         agent_ctx: AgentExecutionContext,
-        customer_ids: tuple[UUID, ...],
-        scoped_customer_ids: tuple[UUID, ...] | None = None,
+        customer_ids: tuple[str | UUID, ...],
+        scoped_customer_ids: tuple[str | UUID, ...] | None = None,
     ) -> list[dict[str, Any]]:
         if self._is_mock:
             fields = _ACCOUNT_FIELDS_BY_SCOPE.get(
@@ -236,8 +236,8 @@ class GatewayFinancialDataProvider:
         *,
         identity: IdentityContext,
         agent_ctx: AgentExecutionContext,
-        customer_ids: tuple[UUID, ...],
-        scoped_customer_ids: tuple[UUID, ...] | None = None,
+        customer_ids: tuple[str | UUID, ...],
+        scoped_customer_ids: tuple[str | UUID, ...] | None = None,
     ) -> list[dict[str, Any]]:
         fields = _TX_FIELDS_BY_SCOPE.get(
             agent_ctx.effective_scope,

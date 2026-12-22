@@ -140,8 +140,8 @@ class FinnAgent:
         identity: IdentityContext,
         agent_ctx: AgentExecutionContext,
         query: str,
-        customer_id: UUID,
-        scoped_customer_ids: tuple[UUID, ...] | None = None,
+        customer_id: str | UUID,
+        scoped_customer_ids: tuple[str | UUID, ...] | None = None,
         period_days: int = 30,
     ) -> FinnAnalysisResponse:
         """Perform full deterministic financial analysis for an authorized customer."""

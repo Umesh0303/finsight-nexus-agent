@@ -151,7 +151,7 @@ class NexusOrchestrator:
         task_id: UUID,
         identity: IdentityContext,
         query: str,
-        customer_id: UUID | None = None,
+        customer_id: str | UUID | None = None,
     ) -> tuple[TaskStatus, ExecutionPlan | None, AggregatedTaskResult | None, str | None]:
         """Execute the NEXUS LangGraph workflow for an authenticated task."""
         initial_state: NexusGraphState = {

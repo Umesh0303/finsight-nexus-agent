@@ -179,16 +179,18 @@ class TransactionNormalizer:
                 continue
 
             cust_raw = row.get("customer_id")
-            cust_uuid: UUID | None = None
+            cust_id: str | UUID | None = None
             if cust_raw is not None:
-                try:
-                    cust_uuid = UUID(str(cust_raw))
-                except ValueError:
-                    cust_uuid = None
+                raw_text = str(cust_raw).strip()
+                if raw_text:
+                    try:
+                        cust_id = UUID(raw_text)
+                    except ValueError:
+                        cust_id = raw_text
 
             tx = NormalizedTransaction(
                 transaction_id=tx_id,
-                customer_id=cust_uuid,
+                customer_id=cust_id,
                 merchant_name=str(row.get("merchant_name") or row.get("merchant_id") or "unknown"),
                 category=str(row.get("category") or "uncategorized").strip().lower(),
                 amount=abs_amount,

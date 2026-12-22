@@ -201,8 +201,8 @@ class PermissionEngine:
             )
 
         if data_request.scoped_customer_ids is not None:
-            allowed_set = set(data_request.scoped_customer_ids)
-            if any(cid not in allowed_set for cid in data_request.customer_ids):
+            allowed_set = {str(cid) for cid in data_request.scoped_customer_ids}
+            if any(str(cid) not in allowed_set for cid in data_request.customer_ids):
                 await self._deny(
                     identity=identity,
                     agent_ctx=agent_ctx,
@@ -265,7 +265,9 @@ class PermissionEngine:
         identity: IdentityContext,
         agent_ctx: AgentExecutionContext,
         data_request: CustomerDataRequest,
-        fetcher: Callable[[tuple[UUID, ...], tuple[str, ...]], Awaitable[list[dict[str, Any]]]],
+        fetcher: Callable[
+            [tuple[str | UUID, ...], tuple[str, ...]], Awaitable[list[dict[str, Any]]]
+        ],
     ) -> list[dict[str, Any]]:
         """Authorize a data request, fetch via approved tool, and project/mask fields."""
         decision = await self.authorize_data_request(

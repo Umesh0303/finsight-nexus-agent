@@ -160,8 +160,8 @@ class SherlockAgent:
         identity: IdentityContext,
         agent_ctx: AgentExecutionContext,
         query: str,
-        customer_id: UUID,
-        scoped_customer_ids: tuple[UUID, ...] | None = None,
+        customer_id: str | UUID,
+        scoped_customer_ids: tuple[str | UUID, ...] | None = None,
         recent_days: int = 30,
     ) -> SherlockInvestigationResponse:
         """Perform deterministic anomaly detection and investigative risk scoring."""

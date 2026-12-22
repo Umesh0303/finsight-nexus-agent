@@ -6,7 +6,7 @@ import re
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
-from uuid import NAMESPACE_DNS, UUID, uuid5
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -44,28 +44,33 @@ _MAX_METADATA_TOP_KEYS = 20
 _MAX_METADATA_TOTAL_ITEMS = 50
 _MAX_METADATA_KEY_LEN = 64
 _MAX_METADATA_STR_LEN = 256
-_CANONICAL_CUSTOMER_CODE_RE = re.compile(r"^CUST-[A-Za-z0-9_-]{1,64}$", re.IGNORECASE)
-_FINSIGHT_CUSTOMER_NAMESPACE = uuid5(NAMESPACE_DNS, "finsight.customer.id")
+_CANONICAL_CUSTOMER_CODE_RE = re.compile(r"^CUST[-_]?[A-Za-z0-9]{1,64}$", re.IGNORECASE)
 
 
-def normalize_customer_id(value: object) -> UUID | None:
-    """Normalize a UUID or canonical CUST-xxxx code into a deterministic UUID."""
+def normalize_customer_id(value: object) -> str | UUID | None:
+    """Validate a UUID or canonical FinSight customer ID without altering its format."""
     if value is None:
         return None
     if isinstance(value, UUID):
         return value
     if not isinstance(value, str):
-        raise ValueError("customer_id must be a valid UUID or canonical CUST-xxxx identifier.")
+        raise ValueError(
+            "customer_id must be a valid UUID or canonical FinSight customer ID "
+            "(e.g. CUST00018630 or CUST-1001)."
+        )
     cleaned = value.strip()
     if not cleaned:
-        return None
+        raise ValueError("customer_id must not be empty or whitespace-only.")
     try:
         return UUID(cleaned)
     except ValueError:
         pass
     if _CANONICAL_CUSTOMER_CODE_RE.fullmatch(cleaned):
-        return uuid5(_FINSIGHT_CUSTOMER_NAMESPACE, cleaned.upper())
-    raise ValueError("customer_id must be a valid UUID or canonical CUST-xxxx identifier.")
+        return cleaned
+    raise ValueError(
+        "customer_id must be a valid UUID or canonical FinSight customer ID "
+        "(e.g. CUST00018630 or CUST-1001)."
+    )
 
 
 def _validate_metadata_node(value: Any, *, depth: int, counter: list[int]) -> None:
@@ -122,10 +127,11 @@ class AgentTaskCreateRequest(BaseModel):
         max_length=4000,
         description="Natural-language request for NEXUS to analyze and plan.",
     )
-    customer_id: UUID | None = Field(
+    customer_id: str | UUID | None = Field(
         default=None,
         description=(
-            "Optional target customer UUID; non-admin execution requires a trusted "
+            "Optional target customer identifier (UUID or canonical FinSight customer ID "
+            "such as CUST00018630 or CUST-1001); non-admin execution requires a trusted "
             "server-resolved customer scope."
         ),
     )
@@ -142,7 +148,7 @@ class AgentTaskCreateRequest(BaseModel):
 
     @field_validator("customer_id", mode="before")
     @classmethod
-    def _validate_customer_id(cls, value: object) -> UUID | None:
+    def _validate_customer_id(cls, value: object) -> str | UUID | None:
         return normalize_customer_id(value)
 
     @field_validator("metadata")

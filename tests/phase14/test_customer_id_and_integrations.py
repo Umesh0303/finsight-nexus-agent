@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -25,21 +25,25 @@ def test_canonical_customer_id_normalization() -> None:
     assert normalize_customer_id(raw_uuid) == raw_uuid
     assert normalize_customer_id(str(raw_uuid)) == raw_uuid
     assert normalize_customer_id(None) is None
-    assert normalize_customer_id("   ") is None
 
-    # CUST-xxxx normalizes deterministically (case-insensitive prefix)
+    # Empty and whitespace-only strings are rejected
+    for blank in ("", "   "):
+        with pytest.raises(ValueError, match="customer_id"):
+            normalize_customer_id(blank)
+
+    # Canonical FinSight customer IDs are preserved verbatim without UUID5 conversion
     c1 = normalize_customer_id("CUST-1001")
-    c2 = normalize_customer_id("cust-1001")
-    assert isinstance(c1, UUID)
-    assert c1 == c2
+    c2 = normalize_customer_id("CUST00018630")
+    assert c1 == "CUST-1001"
+    assert c2 == "CUST00018630"
 
-    req = AgentTaskCreateRequest(query="Analyze customer profile", customer_id="CUST-1001")  # type: ignore[arg-type]
-    assert req.customer_id == c1
+    req = AgentTaskCreateRequest(query="Analyze customer profile", customer_id="CUST00018630")
+    assert req.customer_id == "CUST00018630"
 
     # Invalid customer IDs rejected
     for bad in ("not-a-uuid", "CUST-", "SELECT * FROM users", "CUST-1234;DROP"):
         with pytest.raises(ValueError, match="customer_id"):
-            AgentTaskCreateRequest(query="Analyze customer profile", customer_id=bad)  # type: ignore[arg-type]
+            AgentTaskCreateRequest(query="Analyze customer profile", customer_id=bad)
 
 
 @pytest.mark.asyncio

@@ -111,7 +111,7 @@ class NormalizedTransaction(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     transaction_id: str | None = None
-    customer_id: UUID | None = None
+    customer_id: str | UUID | None = None
     merchant_name: str = "unknown"
     category: str = "uncategorized"
     amount: Decimal

@@ -102,7 +102,7 @@ class PostgresTaskRepository:
         owner_user_id: UUID,
         owner_role: str,
         query: str,
-        customer_id: UUID | None = None,
+        customer_id: str | UUID | None = None,
         idempotency_key: str | None = None,
     ) -> tuple[TaskRecord, bool]:
         """Atomically insert agent_tasks, task_execution_states, and task_outbox."""
@@ -155,7 +155,7 @@ class PostgresTaskRepository:
                         owner_user_id,
                         owner_role,
                         query,
-                        customer_id,
+                        str(customer_id) if customer_id is not None else None,
                         idempotency_key,
                         fingerprint,
                         TaskStatus.QUEUED.value,

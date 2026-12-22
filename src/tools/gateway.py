@@ -11,7 +11,7 @@ from src.identity.models import IdentityContext
 from src.permissions.controller import PermissionEngine
 from src.permissions.models import AgentExecutionContext, CustomerDataRequest
 
-ToolFetcher = Callable[[tuple[UUID, ...], tuple[str, ...]], Awaitable[list[dict[str, Any]]]]
+ToolFetcher = Callable[[tuple[str | UUID, ...], tuple[str, ...]], Awaitable[list[dict[str, Any]]]]
 
 _ACTIVE_GATEWAY_IDENTITY: ContextVar[IdentityContext | None] = ContextVar(
     "active_gateway_identity", default=None

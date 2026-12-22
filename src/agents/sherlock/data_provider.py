@@ -45,8 +45,8 @@ class FraudDataProvider(Protocol):
         *,
         identity: IdentityContext,
         agent_ctx: AgentExecutionContext,
-        customer_ids: tuple[UUID, ...],
-        scoped_customer_ids: tuple[UUID, ...] | None = None,
+        customer_ids: tuple[str | UUID, ...],
+        scoped_customer_ids: tuple[str | UUID, ...] | None = None,
     ) -> list[dict[str, Any]]: ...
 
     async def fetch_fraud_alerts(
@@ -54,8 +54,8 @@ class FraudDataProvider(Protocol):
         *,
         identity: IdentityContext,
         agent_ctx: AgentExecutionContext,
-        customer_ids: tuple[UUID, ...],
-        scoped_customer_ids: tuple[UUID, ...] | None = None,
+        customer_ids: tuple[str | UUID, ...],
+        scoped_customer_ids: tuple[str | UUID, ...] | None = None,
     ) -> list[dict[str, Any]]: ...
 
 
@@ -66,7 +66,7 @@ class SyntheticFraudFixtureSource:
         self._now = reference_now or datetime(2026, 12, 12, 12, 0, 0, tzinfo=UTC)
 
     async def fetch_transactions(
-        self, customer_ids: tuple[UUID, ...], fields: tuple[str, ...]
+        self, customer_ids: tuple[str | UUID, ...], fields: tuple[str, ...]
     ) -> list[dict[str, Any]]:
         _ = fields
         cid = str(customer_ids[0]) if customer_ids else "unknown"
@@ -107,7 +107,7 @@ class SyntheticFraudFixtureSource:
         ]
 
     async def fetch_fraud_alerts(
-        self, customer_ids: tuple[UUID, ...], fields: tuple[str, ...]
+        self, customer_ids: tuple[str | UUID, ...], fields: tuple[str, ...]
     ) -> list[dict[str, Any]]:
         _ = fields
         cid = str(customer_ids[0]) if customer_ids else "unknown"
@@ -161,8 +161,8 @@ class GatewayFraudDataProvider:
         *,
         identity: IdentityContext,
         agent_ctx: AgentExecutionContext,
-        customer_ids: tuple[UUID, ...],
-        scoped_customer_ids: tuple[UUID, ...] | None = None,
+        customer_ids: tuple[str | UUID, ...],
+        scoped_customer_ids: tuple[str | UUID, ...] | None = None,
     ) -> list[dict[str, Any]]:
         _ = DataScope  # scope enforcement is handled inside PermissionEngine
         return await self._gateway.invoke(
@@ -183,8 +183,8 @@ class GatewayFraudDataProvider:
         *,
         identity: IdentityContext,
         agent_ctx: AgentExecutionContext,
-        customer_ids: tuple[UUID, ...],
-        scoped_customer_ids: tuple[UUID, ...] | None = None,
+        customer_ids: tuple[str | UUID, ...],
+        scoped_customer_ids: tuple[str | UUID, ...] | None = None,
     ) -> list[dict[str, Any]]:
         fields = (
             _SHERLOCK_ALERT_FIELDS

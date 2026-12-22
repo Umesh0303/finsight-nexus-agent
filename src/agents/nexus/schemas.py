@@ -39,7 +39,7 @@ class SubAgentTaskInput(BaseModel):
     sub_task_id: UUID = Field(default_factory=uuid4)
     target_agent: AgentName
     objective: str
-    customer_id: UUID | None = None
+    customer_id: str | UUID | None = None
     depends_on: list[AgentName] = Field(default_factory=list)
     upstream_context: dict[str, Any] = Field(default_factory=dict)
     identity: IdentityContext | None = Field(default=None, exclude=True)

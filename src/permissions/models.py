@@ -39,11 +39,11 @@ class CustomerDataRequest(BaseModel):
 
     tool_name: str = Field(..., min_length=1, max_length=100)
     operation: ToolOperation
-    customer_ids: tuple[UUID, ...] = ()
+    customer_ids: tuple[str | UUID, ...] = ()
     requested_fields: tuple[str, ...] = Field(..., min_length=1)
     purpose: str = Field(..., min_length=3, max_length=300)
     # Trusted server-resolved case/task scope; never accept this from client input.
-    scoped_customer_ids: tuple[UUID, ...] | None = None
+    scoped_customer_ids: tuple[str | UUID, ...] | None = None
 
 
 class PermissionDecision(BaseModel):
