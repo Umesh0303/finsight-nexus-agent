@@ -1,9 +1,10 @@
 """Approved schema-bound tool gateway enforcing PermissionEngine on every call."""
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar, Token
 from typing import Any, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from src.audit.models import AuditEventType
 from src.identity.models import IdentityContext
@@ -55,12 +56,15 @@ class ApprovedToolGateway:
         access_decision: Literal["ALLOW", "DENY", "INFO"],
         execution_status: str,
         reason_code: str,
+        invocation_id: str | None = None,
     ) -> None:
         audit = getattr(self._permission_engine, "_audit", None)
         if audit is None:
             return
         task_id = _ACTIVE_TASK_ID.get()
+        resolved_invocation_id = invocation_id or str(uuid4())
         metadata: dict[str, Any] = {
+            "invocation_id": resolved_invocation_id,
             "agent_name": agent_ctx.agent.value,
             "tool_name": tool_name,
             "execution_status": execution_status,
@@ -74,6 +78,8 @@ class ApprovedToolGateway:
             reason_code=reason_code,
             user_id=identity.user_id,
             canonical_role=identity.role.value,
+            requesting_agent=agent_ctx.agent.value,
+            requested_tool=tool_name,
             metadata=metadata,
         )
 
@@ -85,6 +91,7 @@ class ApprovedToolGateway:
         data_request: CustomerDataRequest,
     ) -> list[dict[str, Any]]:
         """Authorize via PermissionEngine first, then invoke registered backend fetcher."""
+        invocation_id = str(uuid4())
         fetcher = self._tool_registry.get(data_request.tool_name)
         if fetcher is None:
             # Still route through PermissionEngine so denial is audited consistently
@@ -101,6 +108,7 @@ class ApprovedToolGateway:
                 access_decision="DENY",
                 execution_status="failed",
                 reason_code="tool_not_registered",
+                invocation_id=invocation_id,
             )
             return []
 
@@ -112,6 +120,7 @@ class ApprovedToolGateway:
             access_decision="INFO",
             execution_status="running",
             reason_code="tool_invoked",
+            invocation_id=invocation_id,
         )
         token = _ACTIVE_GATEWAY_IDENTITY.set(identity)
         try:
@@ -129,8 +138,21 @@ class ApprovedToolGateway:
                 access_decision="ALLOW",
                 execution_status="completed",
                 reason_code="tool_completed",
+                invocation_id=invocation_id,
             )
             return result
+        except asyncio.CancelledError:
+            await self._record_tool_event(
+                identity=identity,
+                agent_ctx=agent_ctx,
+                tool_name=data_request.tool_name,
+                event_type=AuditEventType.TOOL_FAILED,
+                access_decision="DENY",
+                execution_status="cancelled",
+                reason_code="tool_cancelled",
+                invocation_id=invocation_id,
+            )
+            raise
         except Exception as exc:
             await self._record_tool_event(
                 identity=identity,
@@ -140,6 +162,7 @@ class ApprovedToolGateway:
                 access_decision="DENY",
                 execution_status="failed",
                 reason_code=f"tool_failed_{type(exc).__name__.lower()}",
+                invocation_id=invocation_id,
             )
             raise
         finally:

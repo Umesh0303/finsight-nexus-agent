@@ -20,7 +20,10 @@ class AuditRepository(Protocol):
         *,
         user_id: UUID | None = None,
         event_type: AuditEventType | None = None,
+        task_id: UUID | str | None = None,
         limit: int = 50,
+        offset: int = 0,
+        ascending: bool = False,
     ) -> list[AuditEvent]: ...
 
 
@@ -40,7 +43,10 @@ class InMemoryAuditRepository:
         *,
         user_id: UUID | None = None,
         event_type: AuditEventType | None = None,
+        task_id: UUID | str | None = None,
         limit: int = 50,
+        offset: int = 0,
+        ascending: bool = False,
     ) -> list[AuditEvent]:
         async with self._lock:
             items = list(self._events)
@@ -48,7 +54,13 @@ class InMemoryAuditRepository:
             items = [item for item in items if item.user_id == user_id]
         if event_type is not None:
             items = [item for item in items if item.event_type == event_type]
-        return list(reversed(items))[:limit]
+        if task_id is not None:
+            task_id_str = str(task_id)
+            items = [item for item in items if str(item.metadata.get("task_id", "")) == task_id_str]
+        ordered = items if ascending else list(reversed(items))
+        safe_offset = max(0, offset)
+        safe_limit = max(0, limit)
+        return ordered[safe_offset : safe_offset + safe_limit]
 
 
 class AuditService:
@@ -108,9 +120,35 @@ class AuditService:
         *,
         user_id: UUID | None = None,
         event_type: AuditEventType | None = None,
+        task_id: UUID | str | None = None,
         limit: int = 50,
+        offset: int = 0,
+        ascending: bool = False,
     ) -> list[AuditEvent]:
         """Query persisted audit events."""
         return await self._repository.query_events(
-            user_id=user_id, event_type=event_type, limit=limit
+            user_id=user_id,
+            event_type=event_type,
+            task_id=task_id,
+            limit=limit,
+            offset=offset,
+            ascending=ascending,
+        )
+
+    async def list_task_events(
+        self,
+        *,
+        task_id: UUID | str,
+        user_id: UUID | None = None,
+        limit: int = 200,
+        offset: int = 0,
+        ascending: bool = True,
+    ) -> list[AuditEvent]:
+        """Query persisted audit events scoped to a single task_id."""
+        return await self._repository.query_events(
+            user_id=user_id,
+            task_id=str(task_id),
+            limit=limit,
+            offset=offset,
+            ascending=ascending,
         )

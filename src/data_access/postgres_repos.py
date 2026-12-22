@@ -1076,26 +1076,46 @@ class PostgresAuditRepository:
         *,
         user_id: UUID | None = None,
         event_type: AuditEventType | None = None,
+        task_id: UUID | str | None = None,
         limit: int = 50,
+        offset: int = 0,
+        ascending: bool = False,
     ) -> list[AuditEvent]:
+        task_id_str = str(task_id) if task_id is not None else None
+        event_type_str = event_type.value if event_type is not None else None
+        safe_offset = max(0, offset)
+        safe_limit = max(0, limit)
+        sql_template = (
+            """
+            SELECT * FROM {schema}.audit_logs
+            WHERE (%s::uuid IS NULL OR user_id = %s::uuid)
+              AND (%s::text IS NULL OR event_type = %s::text)
+              AND (%s::text IS NULL OR metadata_json->>'task_id' = %s::text)
+            ORDER BY created_at ASC
+            LIMIT %s OFFSET %s
+            """
+            if ascending
+            else """
+            SELECT * FROM {schema}.audit_logs
+            WHERE (%s::uuid IS NULL OR user_id = %s::uuid)
+              AND (%s::text IS NULL OR event_type = %s::text)
+              AND (%s::text IS NULL OR metadata_json->>'task_id' = %s::text)
+            ORDER BY created_at DESC
+            LIMIT %s OFFSET %s
+            """
+        )
         async with self._db.unit_of_work() as uow:
             cur = await uow.conn.execute(
-                _q(
-                    self._db.schema,
-                    """
-                    SELECT * FROM {schema}.audit_logs
-                    WHERE (%s::uuid IS NULL OR user_id = %s::uuid)
-                      AND (%s::text IS NULL OR event_type = %s::text)
-                    ORDER BY created_at DESC
-                    LIMIT %s
-                    """,
-                ),
+                _q(self._db.schema, sql_template),
                 (
                     user_id,
                     user_id,
-                    event_type.value if event_type is not None else None,
-                    event_type.value if event_type is not None else None,
-                    limit,
+                    event_type_str,
+                    event_type_str,
+                    task_id_str,
+                    task_id_str,
+                    safe_limit,
+                    safe_offset,
                 ),
             )
             rows = await cur.fetchall()

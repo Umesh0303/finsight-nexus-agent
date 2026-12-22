@@ -8,7 +8,7 @@ import asyncio
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, Query, Request, status
 
 from src.agents.nexus.orchestrator import NexusOrchestrator
 from src.agents.nexus.schemas import AggregatedTaskResult
@@ -444,6 +444,8 @@ async def get_agent_task_events(
     identity: AuthorizedAgentUserDep,
     task_repo: Annotated[TaskRepository, Depends(get_task_repository)],
     audit_service: Annotated[AuditService, Depends(get_audit_service)],
+    limit: int = Query(default=200, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
 ) -> AgentTaskEventsResponse:
     """Return sanitized task-scoped lifecycle/audit events for authorized callers."""
     record = _ensure_task_access(
@@ -457,10 +459,16 @@ async def get_agent_task_events(
         identity,
     )
     user_filter = None if identity.role == DashboardRole.ADMIN else identity.user_id
-    all_events = await audit_service.list_events(user_id=user_filter, limit=200)
+    events = await audit_service.list_task_events(
+        task_id=task_id,
+        user_id=user_filter,
+        limit=limit,
+        offset=offset,
+        ascending=True,
+    )
     task_id_str = str(task_id)
     task_events = [
-        event for event in all_events if str(event.metadata.get("task_id", "")) == task_id_str
+        event for event in events if str(event.metadata.get("task_id", "")) == task_id_str
     ]
     return AgentTaskEventsResponse(
         request_id=record.task_id,

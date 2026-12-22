@@ -298,6 +298,7 @@ class ExecutionManager:
             reason_code=reason_code,
             user_id=task.identity.user_id,
             canonical_role=task.identity.role.value,
+            requesting_agent=task.target_agent.value,
             metadata={
                 "task_id": str(task.task_id),
                 "agent_name": task.target_agent.value,
