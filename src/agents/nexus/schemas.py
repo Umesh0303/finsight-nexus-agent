@@ -40,6 +40,7 @@ class SubAgentTaskInput(BaseModel):
     target_agent: AgentName
     objective: str
     customer_id: str | UUID | None = None
+    scoped_customer_ids: tuple[str | UUID, ...] | None = None
     depends_on: list[AgentName] = Field(default_factory=list)
     upstream_context: dict[str, Any] = Field(default_factory=dict)
     identity: IdentityContext | None = Field(default=None, exclude=True)
@@ -66,6 +67,7 @@ class SubAgentResponse(BaseModel):
     successful_tool_count: int = Field(default=0, ge=0)
     failed_tool_count: int = Field(default=0, ge=0)
     skip_or_block_reason: str | None = None
+    structured_payload: dict[str, Any] | None = None
 
 
 class ExecutionPlan(BaseModel):
@@ -147,6 +149,7 @@ class AggregatedTaskResult(BaseModel):
     conflicts: list[ConflictItem] = Field(default_factory=list)
     unresolved_conflicts: list[ConflictItem] = Field(default_factory=list)
     data_sources: dict[str, str] = Field(default_factory=dict)
+    structured_outputs: dict[str, Any] = Field(default_factory=dict)
     validation_issues: list[dict[str, Any]] = Field(default_factory=list)
     overall_confidence: float = Field(default=0.0, ge=0.0, le=1.0)
     limitations: list[str] = Field(default_factory=list)

@@ -9,7 +9,7 @@ from pydantic import ValidationError
 
 from src.api.exceptions import AppError
 from src.config.settings import Settings
-from src.identity.models import DashboardRole, UserProfileRecord
+from src.identity.models import UserProfileRecord, normalize_profile_role
 
 _SAFE_COLUMN_RE = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 _RESERVED_FILTER_NAMES = frozenset({"select", "limit"})
@@ -185,7 +185,7 @@ class SupabaseProfileStore:
                 account_status=row["account_status"],
                 customer_id=str(raw_customer_id) if raw_customer_id is not None else None,
             )
-            normalized_role = DashboardRole(profile.role.lower()).value
+            normalized_role = normalize_profile_role(profile.role).value
         except (KeyError, TypeError, ValueError, ValidationError) as exc:
             raise AppError(
                 "Database returned an invalid profile record.",

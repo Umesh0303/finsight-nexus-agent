@@ -137,7 +137,7 @@ async def test_task_and_user_isolation_empty_history_and_rbac() -> None:
     """Verify cross-task/cross-user isolation, empty history, and RBAC denial."""
     user_a = _make_identity(DashboardRole.BUSINESS_ANALYST)
     user_b = _make_identity(DashboardRole.BUSINESS_ANALYST)
-    risk = _make_identity(DashboardRole.RISK_ANALYST)
+    cust = _make_identity(DashboardRole.CUSTOMER)
 
     active_identity = user_a
 
@@ -187,8 +187,8 @@ async def test_task_and_user_isolation_empty_history_and_rbac() -> None:
         )
         assert cross_user.status_code in {403, 404}
 
-        # RISK_ANALYST is denied at RBAC boundary
-        active_identity = risk
+        # CUSTOMER is denied at RBAC boundary
+        active_identity = cust
         rbac_resp = client.get(
             f"/api/v1/agent/tasks/{rec_a.task_id}/events",
             headers={"Authorization": "Bearer test-token"},

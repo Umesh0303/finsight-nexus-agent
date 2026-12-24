@@ -72,23 +72,32 @@ async def test_admin_can_invoke_all_three_sub_agents() -> None:
 async def test_risk_analyst_cannot_invoke_atlas() -> None:
     engine = PermissionEngine(audit_service=AuditService())
     orch = NexusOrchestrator(permission_engine=engine)
-    with pytest.raises(AuthorizationError):
-        await orch.run_task(
-            task_id=uuid4(),
-            identity=_identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE),
-            query="Analyze spending patterns, fraud alerts, and merchant revenue",
-        )
+    status, plan, result, _ = await orch.run_task(
+        task_id=uuid4(),
+        identity=_identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE),
+        query="Analyze spending patterns, fraud alerts, and merchant revenue",
+    )
+    assert plan is not None
+    assert AgentName.SHERLOCK in plan.selected_agents
+    assert AgentName.ATLAS not in plan.selected_agents
+    assert AgentName.FINN not in plan.selected_agents
+    assert result is not None
+    assert status in {TaskStatus.COMPLETED, TaskStatus.PARTIAL, TaskStatus.BLOCKED}
 
 
 async def test_risk_analyst_atlas_only_request_is_rejected() -> None:
     engine = PermissionEngine(audit_service=AuditService())
     orch = NexusOrchestrator(permission_engine=engine)
-    with pytest.raises(AuthorizationError):
-        await orch.run_task(
-            task_id=uuid4(),
-            identity=_identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE),
-            query="Compare merchant revenue",
-        )
+    status, plan, result, _ = await orch.run_task(
+        task_id=uuid4(),
+        identity=_identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE),
+        query="Compare merchant revenue",
+    )
+    assert status == TaskStatus.REJECTED
+    assert plan is not None
+    assert plan.selected_agents == []
+    assert result is not None
+    assert result.successful_agents == []
 
 
 async def test_business_analyst_cannot_invoke_sherlock() -> None:
@@ -300,15 +309,33 @@ async def test_admin_routes_required_scenarios(
     assert result is not None
 
 
-# --- Risk Analyst: Phase 16.10 denies all agents; NEXUS gate rejects outright. ---
+# --- Risk Analyst: SHERLOCK permitted; FINN & ATLAS denied. ---
 
 @pytest.mark.parametrize("query,expected_intent,expected_agents", _ROUTING_SCENARIOS)
 async def test_risk_analyst_executes_only_permitted_agents(
     query: str, expected_intent: IntentCategory, expected_agents: frozenset[AgentName]
 ) -> None:
-    _ = (expected_intent, expected_agents)
-    with pytest.raises(AuthorizationError):
-        await _run(role=DashboardRole.RISK_ANALYST, scope=DataScope.RISK_SCOPE, query=query)
+    status, plan, result, _ = await _run(
+        role=DashboardRole.RISK_ANALYST,
+        scope=DataScope.RISK_SCOPE,
+        query=query,
+        customer_id=uuid4(),
+    )
+    assert plan is not None
+    assert plan.intent == expected_intent
+    selected = set(plan.selected_agents)
+    assert selected <= {AgentName.SHERLOCK}
+    assert AgentName.FINN not in selected
+    assert AgentName.ATLAS not in selected
+    if expected_agents and not (expected_agents & {AgentName.SHERLOCK}):
+        assert status == TaskStatus.REJECTED
+        assert plan.selected_agents == []
+        assert result is not None
+        assert result.successful_agents == []
+    else:
+        assert status == TaskStatus.COMPLETED
+        assert result is not None
+        assert set(result.successful_agents) <= selected
 
 
 # --- Business Analyst: ATLAS permitted; FINN & SHERLOCK denied. ---

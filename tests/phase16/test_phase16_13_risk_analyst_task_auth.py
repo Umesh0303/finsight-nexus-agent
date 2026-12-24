@@ -11,7 +11,6 @@ import jwt
 import pytest
 from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
-from src.api.dependencies import get_nexus_orchestrator
 from src.config.settings import Settings
 from src.identity.jwt_verifier import SupabaseJWTVerifier
 from src.identity.models import UserProfileRecord
@@ -68,41 +67,36 @@ def _setup_app(role_map: dict[UUID, str]) -> Any:
 
 
 @pytest.mark.asyncio
-async def test_risk_analyst_rejected_immediately_without_creating_or_queuing_task() -> None:
+async def test_risk_analyst_accepted_only_for_sherlock_and_denied_finn_atlas() -> None:
     risk_id = uuid4()
     app = _setup_app({risk_id: "risk_analyst"})
-
-    class _SpyOrchestrator:
-        calls = 0
-
-        async def run_task(self, **kwargs: object) -> object:
-            _ = kwargs
-            self.calls += 1
-            raise AssertionError("Orchestrator must never be called for RISK_ANALYST")
-
-    spy = _SpyOrchestrator()
-    app.dependency_overrides[get_nexus_orchestrator] = lambda: spy
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         resp = await client.post(
             "/api/v1/agent/tasks",
-            json={"query": "Investigate fraud alerts"},
+            json={
+                "query": "Investigate fraud alerts",
+                "customer_id": str(uuid4()),
+            },
             headers={"Authorization": f"Bearer {_mint(risk_id)}"},
         )
-        assert resp.status_code == 403
-        assert resp.json()["error_code"] == "dashboard_role_not_permitted"
+        assert resp.status_code == 202
+        task_id = resp.json()["request_id"]
 
-    assert spy.calls == 0
-    assert app.state.task_repository._tasks == {}
-    assert app.state.background_tasks == set()
-    assert app.state.active_tasks == {}
+        await asyncio.sleep(0.2)
+        stat = await client.get(
+            f"/api/v1/agent/tasks/{task_id}",
+            headers={"Authorization": f"Bearer {_mint(risk_id)}"},
+        )
+        assert stat.status_code == 200
+        assert stat.json()["status"] == TaskStatus.COMPLETED.value
+        assert stat.json()["selected_agents"] == [AgentName.SHERLOCK.value]
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("denied_role", "expected_error_code"),
     [
-        ("risk_analyst", "dashboard_role_not_permitted"),
         ("customer", "role_customer_denied"),
         ("unassigned", "role_unassigned_denied"),
     ],
@@ -169,7 +163,7 @@ async def test_admin_and_business_analyst_retain_approved_task_access() -> None:
 
 
 @pytest.mark.asyncio
-async def test_background_revalidation_rejects_downgrade_to_risk_analyst() -> None:
+async def test_background_revalidation_rejects_downgrade_to_customer() -> None:
     uid = uuid4()
     settings = Settings(
         _env_file=None,
@@ -194,11 +188,11 @@ async def test_background_revalidation_rejects_downgrade_to_risk_analyst() -> No
             self.lookups += 1
             if self.lookups == 1:
                 return UserProfileRecord(
-                    user_id=uid, role="business_analyst", account_status="active"
+                    user_id=uid, role="risk_analyst", account_status="active"
                 )
             revalidation_started.set()
             await allow_revalidation.wait()
-            return UserProfileRecord(user_id=uid, role="risk_analyst", account_status="active")
+            return UserProfileRecord(user_id=uid, role="customer", account_status="active")
 
     app.state.identity_service = IdentityService(
         settings=settings,

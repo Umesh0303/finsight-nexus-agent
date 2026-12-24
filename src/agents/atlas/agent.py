@@ -67,10 +67,13 @@ class AtlasAgent:
             )
 
         try:
+            raw_filters = task.upstream_context.get("filters")
+            filters = raw_filters if isinstance(raw_filters, dict) else None
             analysis = await self.analyze(
                 identity=task.identity,
                 agent_ctx=agent_ctx,
                 query=task.objective,
+                filters=filters,
             )
         except AuthorizationError as exc:
             duration_ms = round((time.perf_counter() - start) * 1000, 3)
@@ -99,6 +102,11 @@ class AtlasAgent:
             invoked_tools=["get_merchant_analytics", "get_customer_segmentation"],
             successful_tool_count=2 if analysis.status == "success" else 0,
             failed_tool_count=0 if analysis.status == "success" else 1,
+            structured_payload=(
+                analysis.dashboard.model_dump(mode="json")
+                if analysis.dashboard is not None
+                else None
+            ),
         )
 
     async def analyze(
@@ -109,6 +117,7 @@ class AtlasAgent:
         query: str,
         currency: str = "USD",
         period_label: str = "current_period",
+        filters: dict[str, Any] | None = None,
     ) -> AtlasAnalysisResponse:
         """Perform deterministic merchant & segmentation business analytics."""
         if agent_ctx.agent != AgentName.ATLAS:
@@ -209,6 +218,17 @@ class AtlasAgent:
             "segment_count": len(segments),
         }
 
+        dashboard = self._analyzer.build_dashboard(
+            rankings=rankings,
+            segments=segments,
+            metrics=metrics,
+            currency=currency,
+            period_label=period_label,
+            data_source=self._provider.data_source,
+            is_mock=self._provider.is_mock,
+            filters=filters,
+        )
+
         return AtlasAnalysisResponse(
             status="success",
             intent=intent,
@@ -226,4 +246,5 @@ class AtlasAgent:
             data_source=self._provider.data_source,
             is_mock=self._provider.is_mock,
             execution_metadata=exec_meta,
+            dashboard=dashboard,
         )

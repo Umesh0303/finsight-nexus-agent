@@ -27,6 +27,15 @@ class RiskTier(StrEnum):
     HIGH = "high"
 
 
+class InvestigationRiskLevel(StrEnum):
+    """Standardized evidence-based risk levels for SHERLOCK investigations."""
+
+    LOW = "LOW"
+    MEDIUM = "MEDIUM"
+    HIGH = "HIGH"
+    CRITICAL = "CRITICAL"
+
+
 class AnomalyIndicator(BaseModel):
     """Explainable anomaly or fraud indicator backed by traceable evidence."""
 
@@ -67,6 +76,13 @@ class SherlockInvestigationResponse(BaseModel):
     intent: FraudIntent
     customer_scope: str
     currency: str
+    investigation_id: str = ""
+    customer_id: str | None = None
+    transaction_id: str | None = None
+    alert_id: str | None = None
+    merchant_details: list[dict[str, Any]] = Field(default_factory=list)
+    risk_level: InvestigationRiskLevel = InvestigationRiskLevel.LOW
+    investigation_summary: str = ""
     indicators: list[AnomalyIndicator] = Field(default_factory=list)
     risk_assessment: RiskAssessment
     related_transaction_ids: list[str] = Field(default_factory=list)

@@ -46,10 +46,22 @@ def _identity(role: DashboardRole, scope: DataScope) -> IdentityContext:
             DataScope.ADMIN_SCOPE,
         ),
         (DashboardRole.ADMIN, DataScope.ADMIN_SCOPE, AgentName.ATLAS, True, DataScope.ADMIN_SCOPE),
-        # Risk Analyst: Phase 16.10 denies all agents/financial tables
-        (DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE, AgentName.NEXUS, False, None),
+        # Risk Analyst: NEXUS and SHERLOCK allowed; FINN and ATLAS denied
+        (
+            DashboardRole.RISK_ANALYST,
+            DataScope.RISK_SCOPE,
+            AgentName.NEXUS,
+            True,
+            DataScope.RISK_SCOPE,
+        ),
         (DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE, AgentName.FINN, False, None),
-        (DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE, AgentName.SHERLOCK, False, None),
+        (
+            DashboardRole.RISK_ANALYST,
+            DataScope.RISK_SCOPE,
+            AgentName.SHERLOCK,
+            True,
+            DataScope.RISK_SCOPE,
+        ),
         (DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE, AgentName.ATLAS, False, None),
         # Business Analyst: NEXUS, ATLAS; FINN and SHERLOCK denied
         (

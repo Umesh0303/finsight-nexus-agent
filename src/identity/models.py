@@ -33,6 +33,16 @@ ROLE_TO_SCOPE: dict[DashboardRole, DataScope] = {
     DashboardRole.UNASSIGNED: DataScope.NONE,
 }
 
+_PROFILE_ROLE_ALIASES: dict[str, DashboardRole] = {
+    "risk_fraud_analyst": DashboardRole.RISK_ANALYST,
+}
+
+
+def normalize_profile_role(raw_role: str) -> DashboardRole:
+    """Normalize a trusted server-side public.profiles.role value to DashboardRole."""
+    cleaned = raw_role.strip().lower()
+    return _PROFILE_ROLE_ALIASES.get(cleaned) or DashboardRole(cleaned)
+
 
 class VerifiedTokenClaims(BaseModel):
     """Validated claims extracted from a cryptographically verified Supabase JWT."""

@@ -4,7 +4,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from src.agents.nexus.schemas import SubAgentResponse, SubAgentTaskInput
 from src.agents.sherlock.classifier import FraudIntentClassifier
@@ -15,6 +15,7 @@ from src.agents.sherlock.data_provider import (
 from src.agents.sherlock.detectors import AnomalyDetector, DetectedSignal, DetectorThresholds
 from src.agents.sherlock.risk_scorer import RiskScorer, RiskScoringConfig
 from src.agents.sherlock.schemas import (
+    InvestigationRiskLevel,
     RiskAssessment,
     RiskTier,
     SherlockInvestigationResponse,
@@ -105,6 +106,7 @@ class SherlockAgent:
                 agent_ctx=agent_ctx,
                 query=task.objective,
                 customer_id=task.customer_id,
+                scoped_customer_ids=task.scoped_customer_ids,
             )
         except AuthorizationError as exc:
             duration_ms = round((time.perf_counter() - start) * 1000, 3)
@@ -135,8 +137,24 @@ class SherlockAgent:
         metrics_map: dict[str, float | int | str] = {
             "risk_score": str(inv.risk_assessment.risk_score),
             "risk_tier": inv.risk_assessment.risk_tier.value,
+            "risk_level": inv.risk_level.value,
             "indicator_count": inv.risk_assessment.indicator_count,
             "multi_indicator_correlation": str(inv.risk_assessment.multi_indicator_correlation),
+        }
+        structured_payload = {
+            "investigation_id": inv.investigation_id,
+            "customer_id": inv.customer_id,
+            "transaction_id": inv.transaction_id,
+            "alert_id": inv.alert_id,
+            "merchant_details": inv.merchant_details,
+            "suspicious_indicators": [ind.model_dump(mode="json") for ind in inv.indicators],
+            "supporting_evidence": inv.evidence_references,
+            "risk_level": inv.risk_level.value,
+            "risk_score": str(inv.risk_assessment.risk_score),
+            "investigation_summary": inv.investigation_summary,
+            "recommended_next_steps": inv.recommendations,
+            "data_source": inv.data_source,
+            "execution_status": "success" if inv.status == "success" else "failed",
         }
         return SubAgentResponse(
             agent_name=AgentName.SHERLOCK,
@@ -152,6 +170,7 @@ class SherlockAgent:
             invoked_tools=["get_transaction_history", "get_fraud_alerts"],
             successful_tool_count=2 if inv.status == "success" else 0,
             failed_tool_count=0 if inv.status == "success" else 1,
+            structured_payload=structured_payload,
         )
 
     async def investigate(
@@ -247,11 +266,56 @@ class SherlockAgent:
             "recent_days_window": recent_days,
         }
 
+        merchant_agg: dict[str, dict[str, Any]] = {}
+        for tx in validated_txs:
+            m_id = tx.merchant_id
+            bucket = merchant_agg.setdefault(
+                m_id,
+                {
+                    "merchant_id": m_id,
+                    "category": tx.category,
+                    "transaction_count": 0,
+                    "total_amount": Decimal("0.00"),
+                },
+            )
+            bucket["transaction_count"] += 1
+            bucket["total_amount"] += tx.amount
+        merchant_details = [
+            {
+                "merchant_id": item["merchant_id"],
+                "category": item["category"],
+                "transaction_count": item["transaction_count"],
+                "total_amount": str(item["total_amount"]),
+            }
+            for item in merchant_agg.values()
+        ]
+
+        risk_level = self._map_risk_level(risk_assessment)
+        alert_id = (
+            str(raw_alerts[0]["alert_id"])
+            if raw_alerts and raw_alerts[0].get("alert_id")
+            else None
+        )
+        primary_tx_id = related_tx_ids[0] if related_tx_ids else None
+        summary = (
+            f"Evaluated {len(validated_txs)} transaction(s) and {len(raw_alerts)} alert(s) "
+            f"for customer {customer_id}. Detected {len(indicators)} indicator(s) "
+            f"(risk_level={risk_level.value}, score={risk_assessment.risk_score}). "
+            "Human review is required before any fraud determination."
+        )
+
         return SherlockInvestigationResponse(
             status="success",
             intent=intent,
             customer_scope=agent_ctx.effective_scope.value,
             currency=primary_currency or "UNKNOWN",
+            investigation_id=f"inv-{uuid4().hex[:12]}",
+            customer_id=str(customer_id),
+            transaction_id=primary_tx_id,
+            alert_id=alert_id,
+            merchant_details=merchant_details,
+            risk_level=risk_level,
+            investigation_summary=summary,
             indicators=indicators,
             risk_assessment=risk_assessment,
             related_transaction_ids=related_tx_ids,
@@ -263,6 +327,18 @@ class SherlockAgent:
             is_mock=self._provider.is_mock,
             execution_metadata=exec_meta,
         )
+
+    @staticmethod
+    def _map_risk_level(risk_assessment: RiskAssessment) -> InvestigationRiskLevel:
+        if risk_assessment.risk_tier == RiskTier.HIGH:
+            if risk_assessment.risk_score >= Decimal("85"):
+                return InvestigationRiskLevel.CRITICAL
+            return InvestigationRiskLevel.HIGH
+        if risk_assessment.risk_tier == RiskTier.ELEVATED:
+            return InvestigationRiskLevel.HIGH
+        if risk_assessment.risk_tier == RiskTier.MODERATE:
+            return InvestigationRiskLevel.MEDIUM
+        return InvestigationRiskLevel.LOW
 
     def _build_recommendations(self, risk_assessment: RiskAssessment, has_txs: bool) -> list[str]:
         if not has_txs and risk_assessment.indicator_count == 0:

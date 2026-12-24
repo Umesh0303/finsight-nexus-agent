@@ -23,6 +23,7 @@ from src.identity.models import (
     DataScope,
     IdentityContext,
     UserProfileRecord,
+    normalize_profile_role,
 )
 from src.permissions.controller import PermissionEngine
 from src.schemas.tasks import TaskStatus
@@ -104,7 +105,7 @@ class NexusBackgroundWorker:
         if normalized_status not in allowed_statuses:
             return None
         try:
-            current_role = DashboardRole(profile.role.strip().lower())
+            current_role = normalize_profile_role(profile.role)
         except ValueError:
             return None
         if current_role in {DashboardRole.CUSTOMER, DashboardRole.UNASSIGNED}:
@@ -235,7 +236,8 @@ async def _run_worker_main() -> None:
         logger.info("worker_started", runtime_role=role_name)
         audit_service = AuditService(repository=PostgresAuditRepository(db))
         orchestrator = NexusOrchestrator(
-            permission_engine=PermissionEngine(audit_service=audit_service)
+            permission_engine=PermissionEngine(audit_service=audit_service),
+            settings=settings,
         )
         worker = NexusBackgroundWorker(
             settings=settings,

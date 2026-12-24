@@ -60,6 +60,7 @@ class ResultAggregator:
         failed_tool_count = 0
         has_failure = False
         data_sources: dict[str, str] = {}
+        structured_outputs: dict[str, Any] = {}
         validation_issues: list[dict[str, Any]] = []
         validated_outputs: list[NormalizedAgentOutput] = []
 
@@ -153,6 +154,8 @@ class ResultAggregator:
             if isinstance(raw_resp, SubAgentResponse):
                 successful_tool_count += raw_resp.successful_tool_count
                 failed_tool_count += raw_resp.failed_tool_count
+                if raw_resp.structured_payload is not None:
+                    structured_outputs[normalized.agent_name.value] = raw_resp.structured_payload
             validated_outputs.append(normalized)
             data_sources[normalized.agent_name.value] = normalized.data_source
             confidences.append(normalized.confidence)
@@ -263,6 +266,7 @@ class ResultAggregator:
             conflicts=conflicts,
             unresolved_conflicts=conflicts,
             data_sources=data_sources,
+            structured_outputs=structured_outputs,
             validation_issues=validation_issues,
             overall_confidence=overall_confidence,
             limitations=limitations,

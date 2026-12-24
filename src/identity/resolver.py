@@ -14,6 +14,7 @@ from src.identity.models import (
     DataScope,
     IdentityContext,
     UserProfileRecord,
+    normalize_profile_role,
 )
 
 
@@ -137,7 +138,7 @@ class IdentityService:
             )
 
         try:
-            role = DashboardRole(profile.role.strip().lower())
+            role = normalize_profile_role(profile.role)
         except ValueError as exc:
             await self._audit.record(
                 request_id=request_id,

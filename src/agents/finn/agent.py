@@ -1,7 +1,9 @@
 """FINN Financial Intelligence Agent implementation."""
 
 import time
+from collections import defaultdict
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -19,6 +21,7 @@ from src.agents.finn.schemas import (
     AnalysisPeriod,
     FinancialFinding,
     FinnAnalysisResponse,
+    TransactionDirection,
 )
 from src.agents.nexus.schemas import SubAgentResponse, SubAgentTaskInput
 from src.api.exceptions import AuthorizationError
@@ -118,6 +121,29 @@ class FinnAgent:
 
         duration_ms = round((time.perf_counter() - start) * 1000, 3)
         metrics_map: dict[str, float | int | str] = {m.name: m.value for m in analysis.metrics}
+        structured_payload = {
+            "customer_id": analysis.customer_id,
+            "account_summary": (
+                analysis.account_summary.model_dump(mode="json")
+                if analysis.account_summary is not None
+                else None
+            ),
+            "total_balance": analysis.total_balance,
+            "income_summary": analysis.income_summary,
+            "expense_summary": analysis.expense_summary,
+            "spending_categories": analysis.spending_categories,
+            "cash_flow": analysis.cash_flow,
+            "trends": analysis.trends,
+            "recurring_payments": analysis.recurring_payments,
+            "insights": analysis.insights,
+            "recommendations": analysis.recommendations,
+            "reporting_period": (
+                analysis.reporting_period.model_dump(mode="json")
+                if analysis.reporting_period is not None
+                else None
+            ),
+            "data_source": analysis.data_source,
+        }
         return SubAgentResponse(
             agent_name=AgentName.FINN,
             execution_status="success" if analysis.status == "success" else "failed",
@@ -132,6 +158,7 @@ class FinnAgent:
             invoked_tools=["get_account_balances", "get_transaction_history"],
             successful_tool_count=2 if analysis.status == "success" else 0,
             failed_tool_count=0 if analysis.status == "success" else 1,
+            structured_payload=structured_payload,
         )
 
     async def analyze(
@@ -301,12 +328,88 @@ class FinnAgent:
             "categories": cat_spend,
         }
 
+        metrics_lookup = {m.name: m.value for m in metrics}
+        income_summary: dict[str, str] = (
+            {"total_income": metrics_lookup["total_credits"], "currency": primary_currency}
+            if "total_credits" in metrics_lookup
+            else {}
+        )
+        expense_summary: dict[str, str] = (
+            {"total_expenses": metrics_lookup["total_debits"], "currency": primary_currency}
+            if "total_debits" in metrics_lookup
+            else {}
+        )
+        cash_flow: dict[str, str] = (
+            {
+                "inflows": metrics_lookup["total_credits"],
+                "outflows": metrics_lookup["total_debits"],
+                "net_cash_flow": metrics_lookup["net_cash_flow"],
+                "currency": primary_currency,
+            }
+            if "net_cash_flow" in metrics_lookup
+            else {}
+        )
+        spending_categories = [
+            {"category": cat, "amount": amt, "currency": primary_currency}
+            for cat, amt in cat_spend.items()
+        ]
+
+        monthly_buckets: dict[str, dict[str, Decimal]] = defaultdict(
+            lambda: {"inflows": Decimal("0.00"), "outflows": Decimal("0.00")}
+        )
+        for tx in current_txs:
+            ym = tx.occurred_at.strftime("%Y-%m")
+            if tx.direction == TransactionDirection.CREDIT:
+                monthly_buckets[ym]["inflows"] += tx.amount
+            else:
+                monthly_buckets[ym]["outflows"] += tx.amount
+        trends: list[dict[str, Any]] = [
+            {
+                "month": ym,
+                "inflows": str(vals["inflows"]),
+                "outflows": str(vals["outflows"]),
+                "net_cash_flow": str(vals["inflows"] - vals["outflows"]),
+                "currency": primary_currency,
+            }
+            for ym, vals in sorted(monthly_buckets.items())
+        ]
+        if pop_metric is not None:
+            trends.append(
+                {
+                    "comparison_period": pop_metric.period,
+                    "spend_change_pct": pop_metric.value,
+                    "unit": pop_metric.unit,
+                }
+            )
+
+        recurring_payments = [
+            {
+                "merchant_name": tx.merchant_name,
+                "category": tx.category,
+                "amount": str(tx.amount),
+                "currency": tx.currency,
+            }
+            for tx in current_txs
+            if tx.is_recurring and tx.direction == TransactionDirection.DEBIT
+        ]
+
         return FinnAnalysisResponse(
             status="success",
             intent=intent,
             customer_scope=agent_ctx.effective_scope.value,
             period=period,
             currency=primary_currency,
+            customer_id=str(customer_id),
+            account_summary=account_summary,
+            total_balance=dict(account_summary.total_balance_by_currency),
+            income_summary=income_summary,
+            expense_summary=expense_summary,
+            spending_categories=spending_categories,
+            cash_flow=cash_flow,
+            trends=trends,
+            recurring_payments=recurring_payments,
+            insights=[f.summary for f in findings],
+            reporting_period=period,
             findings=findings,
             metrics=metrics,
             evidence_references=evidence_refs,

@@ -16,6 +16,7 @@ from src.data_access.supabase_repo import SupabaseProfileStore
 from src.identity.models import (
     ROLE_TO_SCOPE,
     DashboardRole,
+    DataScope,
     IdentityContext,
     UserProfileRecord,
     VerifiedTokenClaims,
@@ -44,12 +45,18 @@ def _identity(
 
 @pytest.mark.asyncio
 async def test_risk_analyst_denied_all_agents_and_live_db_tools() -> None:
-    assert ROLE_AGENT_SCOPE_MATRIX[DashboardRole.RISK_ANALYST] == {}
+    assert ROLE_AGENT_SCOPE_MATRIX[DashboardRole.RISK_ANALYST] == {
+        AgentName.NEXUS: DataScope.RISK_SCOPE,
+        AgentName.SHERLOCK: DataScope.RISK_SCOPE,
+    }
     perm = PermissionEngine(audit_service=AuditService())
     risk = _identity(DashboardRole.RISK_ANALYST)
-    for agent in (AgentName.NEXUS, AgentName.FINN, AgentName.SHERLOCK, AgentName.ATLAS):
+    for allowed_agent in (AgentName.NEXUS, AgentName.SHERLOCK):
+        ctx = await perm.authorize_agent(identity=risk, agent=allowed_agent)
+        assert ctx.effective_scope == DataScope.RISK_SCOPE
+    for denied_agent in (AgentName.FINN, AgentName.ATLAS):
         with pytest.raises(AuthorizationError):
-            await perm.authorize_agent(identity=risk, agent=agent)
+            await perm.authorize_agent(identity=risk, agent=denied_agent)
 
     db = PostgresDatabase(Settings(_env_file=None, database_url="postgresql://u:p@localhost:5432/db"))
     src = PostgresReadOnlyToolSource(db, identity=risk)

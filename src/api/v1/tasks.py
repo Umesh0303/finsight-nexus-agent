@@ -46,6 +46,7 @@ AuthorizedAgentUserDep = Annotated[
         require_dashboard_roles(
             DashboardRole.ADMIN,
             DashboardRole.BUSINESS_ANALYST,
+            DashboardRole.RISK_ANALYST,
         )
     ),
 ]
@@ -92,7 +93,6 @@ async def _execute_task_in_background(
                 or fresh_identity.account_status.strip().lower() != "active"
                 or fresh_identity.role
                 in {
-                    DashboardRole.RISK_ANALYST,
                     DashboardRole.CUSTOMER,
                     DashboardRole.UNASSIGNED,
                 }
@@ -290,7 +290,11 @@ async def _authorize_requested_customer_id(
     """Validate that the caller's server-resolved role permits task-level customer_id."""
     if customer_id is None:
         return None
-    if identity.role not in {DashboardRole.ADMIN, DashboardRole.BUSINESS_ANALYST}:
+    if identity.role not in {
+        DashboardRole.ADMIN,
+        DashboardRole.BUSINESS_ANALYST,
+        DashboardRole.RISK_ANALYST,
+    }:
         await audit_service.record(
             request_id=identity.request_id,
             event_type=AuditEventType.INVALID_CUSTOMER_SCOPE,

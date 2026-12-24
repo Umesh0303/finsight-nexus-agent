@@ -211,9 +211,9 @@ def test_invalid_customer_id_rejected_and_rbac_preserved(bad_customer_id: str) -
         )
         assert bad.status_code == 422
 
-    risk = _make_identity(DashboardRole.RISK_ANALYST)
-    app_risk, _ = _setup_app(risk)
-    with TestClient(app_risk) as client:
+    customer = _make_identity(DashboardRole.CUSTOMER)
+    app_customer, _ = _setup_app(customer)
+    with TestClient(app_customer) as client:
         denied = client.post(
             "/api/v1/agent/tasks",
             headers={"Authorization": "Bearer test-token"},

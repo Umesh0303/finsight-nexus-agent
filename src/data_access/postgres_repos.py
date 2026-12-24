@@ -1,5 +1,6 @@
 """PostgreSQL repository adapters for Milestone 1 (authoritative agent_system persistence)."""
 
+import inspect
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -21,7 +22,7 @@ from src.data_access.db import (
 )
 from src.execution.schemas import ActionProposal, ExecutionOutcome
 from src.execution.verifier import VerificationRecord
-from src.identity.models import DashboardRole, DataScope
+from src.identity.models import DashboardRole, DataScope, normalize_profile_role
 from src.memory.task_store import (
     TaskRecord,
     compute_task_payload_fingerprint,
@@ -90,6 +91,28 @@ def _row_to_task_record(row: dict[str, Any]) -> TaskRecord:
     )
 
 
+def _open_uow(
+    db: PostgresDatabase,
+    *,
+    actor_user_id: UUID | None = None,
+    actor_role: str | None = None,
+    actor_scope: str | None = None,
+    actor_customer_id: str | None = None,
+    is_worker: bool = False,
+) -> Any:
+    """Open a UnitOfWork with actor context (falls back cleanly for minimal test stubs)."""
+    sig = inspect.signature(db.unit_of_work)
+    if "actor_user_id" in sig.parameters:
+        return db.unit_of_work(
+            actor_user_id=actor_user_id,
+            actor_role=actor_role,
+            actor_scope=actor_scope,
+            actor_customer_id=actor_customer_id,
+            is_worker=is_worker,
+        )
+    return db.unit_of_work()
+
+
 class PostgresTaskRepository:
     """PostgreSQL TaskRepository with atomic outbox creation and fencing-token claiming."""
 
@@ -110,8 +133,16 @@ class PostgresTaskRepository:
         now = datetime.now(UTC)
         task_id = uuid4()
         outbox_id = uuid4()
+        normalized_owner_role = normalize_profile_role(owner_role).value
 
-        async with self._db.unit_of_work() as uow:
+        db_role = getattr(self._db, "role", "api")
+        async with _open_uow(
+            self._db,
+            actor_user_id=owner_user_id,
+            actor_role=normalized_owner_role,
+            actor_customer_id=(str(customer_id) if customer_id is not None else None),
+            is_worker=(db_role == "worker"),
+        ) as uow:
             if idempotency_key:
                 cur = await uow.conn.execute(
                     _q(
@@ -238,7 +269,24 @@ class PostgresTaskRepository:
             if actor_role is not None and not effective_admin
             else None
         )
-        async with self._db.unit_of_work() as uow:
+        uow_role = (
+            DashboardRole.ADMIN.value
+            if effective_admin
+            else (
+                normalize_profile_role(str(actor_role)).value
+                if actor_role is not None
+                else None
+            )
+        )
+        uow_scope = str(actor_scope) if actor_scope is not None else None
+        db_role = getattr(self._db, "role", "api")
+        async with _open_uow(
+            self._db,
+            actor_user_id=actor_user_id,
+            actor_role=uow_role,
+            actor_scope=uow_scope,
+            is_worker=(db_role == "worker"),
+        ) as uow:
             cur = await uow.conn.execute(
                 _q(
                     self._db.schema,
@@ -294,7 +342,24 @@ class PostgresTaskRepository:
             if actor_role is not None and not effective_admin
             else None
         )
-        async with self._db.unit_of_work() as uow:
+        uow_role = (
+            DashboardRole.ADMIN.value
+            if effective_admin
+            else (
+                normalize_profile_role(str(actor_role)).value
+                if actor_role is not None
+                else None
+            )
+        )
+        uow_scope = str(actor_scope) if actor_scope is not None else None
+        db_role = getattr(self._db, "role", "api")
+        async with _open_uow(
+            self._db,
+            actor_user_id=actor_user_id,
+            actor_role=uow_role,
+            actor_scope=uow_scope,
+            is_worker=(db_role == "worker"),
+        ) as uow:
             cur = await uow.conn.execute(
                 _q(
                     self._db.schema,
@@ -399,7 +464,7 @@ class PostgresTaskRepository:
         now = datetime.now(UTC)
         lease_expires = now + timedelta(seconds=lease_seconds)
 
-        async with self._db.unit_of_work() as uow:
+        async with self._db.unit_of_work(is_worker=True) as uow:
             cur = await uow.conn.execute(
                 _q(
                     self._db.schema,
@@ -498,7 +563,7 @@ class PostgresTaskRepository:
         )
         now = datetime.now(UTC)
 
-        async with self._db.unit_of_work() as uow:
+        async with self._db.unit_of_work(is_worker=True) as uow:
             cur = await uow.conn.execute(
                 _q(
                     self._db.schema,
@@ -546,7 +611,8 @@ class PostgresTaskRepository:
             return _row_to_task_record(row)
 
     async def get_outbox_record(self, task_id: UUID) -> OutboxRecord | None:
-        async with self._db.unit_of_work() as uow:
+        db_role = getattr(self._db, "role", "api")
+        async with _open_uow(self._db, is_worker=(db_role == "worker")) as uow:
             cur = await uow.conn.execute(
                 _q(self._db.schema, "SELECT * FROM {schema}.task_outbox WHERE task_id = %s"),
                 (task_id,),
@@ -567,7 +633,7 @@ class PostgresTaskRepository:
     async def reconcile_pending_outbox(self, *, limit: int = 20) -> list[OutboxRecord]:
         """Fetch due pending outbox entries under SKIP LOCKED for relay/sweep."""
         now = datetime.now(UTC)
-        async with self._db.unit_of_work() as uow:
+        async with self._db.unit_of_work(is_worker=True) as uow:
             cur = await uow.conn.execute(
                 _q(
                     self._db.schema,
@@ -597,7 +663,7 @@ class PostgresTaskRepository:
 
     async def mark_outbox_published(self, outbox_id: UUID) -> None:
         now = datetime.now(UTC)
-        async with self._db.unit_of_work() as uow:
+        async with self._db.unit_of_work(is_worker=True) as uow:
             await uow.conn.execute(
                 _q(
                     self._db.schema,
@@ -614,7 +680,7 @@ class PostgresTaskRepository:
         """Increment outbox attempts and dead-letter after _MAX_OUTBOX_ATTEMPTS."""
         now = datetime.now(UTC)
         next_retry = now + timedelta(seconds=backoff_seconds)
-        async with self._db.unit_of_work() as uow:
+        async with self._db.unit_of_work(is_worker=True) as uow:
             cur = await uow.conn.execute(
                 _q(
                     self._db.schema,
@@ -1043,7 +1109,19 @@ class PostgresAuditRepository:
         self._db = db
 
     async def append_event(self, event: AuditEvent) -> None:
-        async with self._db.unit_of_work() as uow:
+        normalized_role: str | None = None
+        if event.canonical_role:
+            try:
+                normalized_role = normalize_profile_role(event.canonical_role).value
+            except ValueError:
+                normalized_role = None
+        db_role = getattr(self._db, "role", "api")
+        async with _open_uow(
+            self._db,
+            actor_user_id=event.user_id,
+            actor_role=normalized_role,
+            is_worker=(db_role == "worker"),
+        ) as uow:
             await uow.conn.execute(
                 _q(
                     self._db.schema,
@@ -1104,7 +1182,13 @@ class PostgresAuditRepository:
             LIMIT %s OFFSET %s
             """
         )
-        async with self._db.unit_of_work() as uow:
+        db_role = getattr(self._db, "role", "api")
+        async with _open_uow(
+            self._db,
+            actor_user_id=user_id,
+            actor_role=(DashboardRole.ADMIN.value if db_role == "api" else None),
+            is_worker=(db_role == "worker"),
+        ) as uow:
             cur = await uow.conn.execute(
                 _q(self._db.schema, sql_template),
                 (

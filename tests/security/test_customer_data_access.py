@@ -73,8 +73,20 @@ async def test_sherlock_permitted_investigation_data() -> None:
     engine = PermissionEngine(audit_service=AuditService())
     cust_id = uuid4()
     risk = _make_identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
-    with pytest.raises(AuthorizationError):
-        await engine.authorize_agent(identity=risk, agent=AgentName.SHERLOCK)
+    risk_ctx = await engine.authorize_agent(identity=risk, agent=AgentName.SHERLOCK)
+    risk_decision = await engine.authorize_data_request(
+        identity=risk,
+        agent_ctx=risk_ctx,
+        data_request=CustomerDataRequest(
+            tool_name="get_fraud_alerts",
+            operation=ToolOperation.INVESTIGATE,
+            customer_ids=(cust_id,),
+            requested_fields=("alert_id", "customer_id", "severity", "indicator_type"),
+            purpose="Investigate velocity alert",
+            scoped_customer_ids=(cust_id,),
+        ),
+    )
+    assert risk_decision.allowed is True
 
     identity = _make_identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
     agent_ctx = await engine.authorize_agent(identity=identity, agent=AgentName.SHERLOCK)
@@ -139,7 +151,6 @@ async def test_cross_customer_access_is_denied() -> None:
 async def test_non_admin_customer_access_requires_resolved_server_scope() -> None:
     engine = PermissionEngine(audit_service=AuditService())
     for role, scope in (
-        (DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE),
         (DashboardRole.BUSINESS_ANALYST, DataScope.BUSINESS_SCOPE),
         (DashboardRole.CUSTOMER, DataScope.NONE),
         (DashboardRole.UNASSIGNED, DataScope.NONE),
@@ -149,6 +160,23 @@ async def test_non_admin_customer_access_requires_resolved_server_scope() -> Non
                 identity=_make_identity(role, scope),
                 agent=AgentName.SHERLOCK,
             )
+
+    risk = _make_identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
+    risk_ctx = await engine.authorize_agent(identity=risk, agent=AgentName.SHERLOCK)
+    with pytest.raises(AuthorizationError) as exc_info:
+        await engine.authorize_data_request(
+            identity=risk,
+            agent_ctx=risk_ctx,
+            data_request=CustomerDataRequest(
+                tool_name="get_fraud_alerts",
+                operation=ToolOperation.INVESTIGATE,
+                customer_ids=(uuid4(),),
+                requested_fields=("alert_id", "severity"),
+                purpose="Unresolved scope check",
+                scoped_customer_ids=None,
+            ),
+        )
+    assert exc_info.value.error_code == "customer_scope_not_resolved"
 
 
 async def test_unauthorized_field_request_is_denied() -> None:

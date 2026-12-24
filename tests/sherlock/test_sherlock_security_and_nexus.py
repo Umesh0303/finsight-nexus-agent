@@ -20,7 +20,7 @@ from src.identity.models import DashboardRole, DataScope, IdentityContext
 from src.orchestration.execution_manager import ExecutionManager
 from src.permissions.controller import PermissionEngine
 from src.permissions.models import AgentExecutionContext
-from src.schemas.tasks import AgentName
+from src.schemas.tasks import AgentName, TaskStatus
 
 
 def _identity(role: DashboardRole, scope: DataScope) -> IdentityContext:
@@ -37,15 +37,18 @@ async def test_sherlock_denies_business_analyst_customer_and_cross_customer() ->
     engine = PermissionEngine(audit_service=AuditService())
     sherlock = SherlockAgent(permission_engine=engine)
 
-    # Business analyst, Risk analyst, Customer & Unassigned denied at PermissionEngine
+    # Business analyst, Customer & Unassigned denied; Risk Analyst allowed SHERLOCK
     for role, scope in (
         (DashboardRole.BUSINESS_ANALYST, DataScope.BUSINESS_SCOPE),
-        (DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE),
         (DashboardRole.CUSTOMER, DataScope.NONE),
         (DashboardRole.UNASSIGNED, DataScope.NONE),
     ):
         with pytest.raises(AuthorizationError):
             await engine.authorize_agent(identity=_identity(role, scope), agent=AgentName.SHERLOCK)
+
+    risk_id = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
+    risk_ctx = await engine.authorize_agent(identity=risk_id, agent=AgentName.SHERLOCK)
+    assert risk_ctx.effective_scope == DataScope.RISK_SCOPE
 
     # Cross-customer access denied when scoped_customer_ids is restricted
     admin_id = _identity(DashboardRole.ADMIN, DataScope.ADMIN_SCOPE)
@@ -120,13 +123,18 @@ async def test_nexus_rejects_risk_customer_lookup_without_resolved_scope() -> No
     risk_id = _identity(DashboardRole.RISK_ANALYST, DataScope.RISK_SCOPE)
     cust_id = uuid4()
 
-    with pytest.raises(AuthorizationError):
-        await orch.run_task(
-            task_id=uuid4(),
-            identity=risk_id,
-            query="Investigate suspicious fraud velocity and alerts",
-            customer_id=cust_id,
-        )
+    status, plan, result, error = await orch.run_task(
+        task_id=uuid4(),
+        identity=risk_id,
+        query="Investigate suspicious fraud velocity and alerts",
+        customer_id=cust_id,
+    )
+    assert error is None
+    assert status == TaskStatus.COMPLETED
+    assert plan is not None
+    assert plan.selected_agents == [AgentName.SHERLOCK]
+    assert result is not None
+    assert result.successful_agents == [AgentName.SHERLOCK]
 
 
 async def test_sherlock_timeout_via_execution_manager() -> None:

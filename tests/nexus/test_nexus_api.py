@@ -93,7 +93,7 @@ async def test_authenticated_task_lifecycle_and_owner_isolation() -> None:
             json={"query": "Check fraud alerts"},
             headers={"Authorization": f"Bearer {_mint(risk_user)}"},
         )
-        assert r_risk.status_code == 403
+        assert r_risk.status_code == 202
 
         # 3. Business analyst submits task (202) with idempotency_key
         headers = {"Authorization": f"Bearer {_mint(biz_user)}"}

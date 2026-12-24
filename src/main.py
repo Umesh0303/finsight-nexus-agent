@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -16,7 +17,12 @@ from src.audit.service import AuditService
 from src.config.logging import configure_logging, get_logger
 from src.config.settings import Settings, get_settings
 from src.data_access.db import PostgresDatabase
+from src.data_access.phase19_postgres_repos import (
+    PostgresDashboardRepository,
+    PostgresFraudCaseRepository,
+)
 from src.data_access.postgres_repos import PostgresAuditRepository, PostgresTaskRepository
+from src.fraud_cases.repository import InMemoryFraudCaseRepository
 from src.memory.task_store import InMemoryTaskRepository, TaskRepository
 from src.permissions.controller import PermissionEngine
 
@@ -73,14 +79,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.postgres_db = postgres_db
         audit_service = AuditService(repository=PostgresAuditRepository(postgres_db))
         task_repository: TaskRepository = PostgresTaskRepository(postgres_db)
+        dashboard_repository: Any = PostgresDashboardRepository(postgres_db)
+        fraud_case_repository: Any = PostgresFraudCaseRepository(postgres_db)
     else:
         app.state.postgres_db = None
         audit_service = AuditService()
         task_repository = InMemoryTaskRepository()
+        dashboard_repository = None
+        fraud_case_repository = InMemoryFraudCaseRepository()
     permission_engine = PermissionEngine(audit_service=audit_service)
     app.state.audit_service = audit_service
     app.state.permission_engine = permission_engine
     app.state.task_repository = task_repository
+    if dashboard_repository is not None:
+        app.state.dashboard_repository = dashboard_repository
+    app.state.fraud_case_repository = fraud_case_repository
     app.state.nexus_orchestrator = NexusOrchestrator(
         permission_engine=permission_engine,
         settings=resolved_settings,

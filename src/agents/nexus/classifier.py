@@ -10,6 +10,8 @@ _STRONG_FINANCIAL_KEYWORDS = frozenset(
         "spending",
         "spend",
         "cashflow",
+        "cash",
+        "flow",
         "kpi",
         "kpis",
         "savings",
@@ -17,6 +19,9 @@ _STRONG_FINANCIAL_KEYWORDS = frozenset(
         "expense",
         "expenses",
         "period",
+        "recurring",
+        "forecast",
+        "budget",
     }
 )
 
@@ -52,6 +57,10 @@ _FRAUD_KEYWORDS = frozenset(
         "unauthorized",
         "chargeback",
         "scam",
+        "case",
+        "cases",
+        "escalate",
+        "unusual",
     }
 )
 
@@ -71,6 +80,10 @@ _BUSINESS_KEYWORDS = frozenset(
         "comparison",
         "comparisons",
         "performance",
+        "dashboard",
+        "dashboards",
+        "chart",
+        "charts",
     }
 )
 

@@ -15,8 +15,9 @@ ROLE_AGENT_SCOPE_MATRIX: dict[DashboardRole, dict[AgentName, DataScope]] = {
         AgentName.ATLAS: DataScope.ADMIN_SCOPE,
     },
     DashboardRole.RISK_ANALYST: {
-        # Phase 16.10: Denied all 5 financial tables until verified row-level
-        # analyst assignment mechanism exists. SherlockAgent class preserved.
+        AgentName.NEXUS: DataScope.RISK_SCOPE,
+        AgentName.SHERLOCK: DataScope.RISK_SCOPE,
+        # FINN and ATLAS remain denied for RISK_ANALYST.
     },
     DashboardRole.BUSINESS_ANALYST: {
         AgentName.NEXUS: DataScope.BUSINESS_SCOPE,
@@ -112,6 +113,20 @@ DEFAULT_TOOL_POLICIES: dict[str, ToolPolicy] = {
                     }
                 ),
             ),
+            DataScope.RISK_SCOPE: FieldPolicy(
+                allowed_fields=frozenset(
+                    {
+                        "transaction_id",
+                        "customer_id",
+                        "merchant_id",
+                        "amount",
+                        "currency",
+                        "category",
+                        "timestamp",
+                        "status",
+                    }
+                ),
+            ),
         },
     ),
     "get_fraud_alerts": ToolPolicy(
@@ -122,6 +137,24 @@ DEFAULT_TOOL_POLICIES: dict[str, ToolPolicy] = {
         max_customer_ids=10,
         field_policies={
             DataScope.ADMIN_SCOPE: FieldPolicy(
+                allowed_fields=frozenset(
+                    {
+                        "alert_id",
+                        "customer_id",
+                        "transaction_id",
+                        "fraud_type",
+                        "rule_triggered",
+                        "alert_status",
+                        "loss_amount_inr",
+                        "alert_date",
+                        "severity",
+                        "indicator_type",
+                        "status",
+                        "created_at",
+                    }
+                ),
+            ),
+            DataScope.RISK_SCOPE: FieldPolicy(
                 allowed_fields=frozenset(
                     {
                         "alert_id",

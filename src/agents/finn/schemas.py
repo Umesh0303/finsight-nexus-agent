@@ -94,6 +94,17 @@ class FinnAnalysisResponse(BaseModel):
     customer_scope: str
     period: AnalysisPeriod
     currency: str
+    customer_id: str | None = None
+    account_summary: AccountSummary | None = None
+    total_balance: dict[str, str] = Field(default_factory=dict)
+    income_summary: dict[str, str] = Field(default_factory=dict)
+    expense_summary: dict[str, str] = Field(default_factory=dict)
+    spending_categories: list[dict[str, str]] = Field(default_factory=list)
+    cash_flow: dict[str, str] = Field(default_factory=dict)
+    trends: list[dict[str, Any]] = Field(default_factory=list)
+    recurring_payments: list[dict[str, Any]] = Field(default_factory=list)
+    insights: list[str] = Field(default_factory=list)
+    reporting_period: AnalysisPeriod | None = None
     findings: list[FinancialFinding] = Field(default_factory=list)
     metrics: list[FinancialMetric] = Field(default_factory=list)
     evidence_references: list[str] = Field(default_factory=list)

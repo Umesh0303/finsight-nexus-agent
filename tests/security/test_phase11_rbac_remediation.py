@@ -448,11 +448,14 @@ async def test_role_agent_permission_matrix_enforced() -> None:
         ctx = await engine.authorize_agent(identity=admin, agent=agent)
         assert ctx.effective_scope == DataScope.ADMIN_SCOPE
 
-    # Risk Analyst: Phase 16.10 denies all 4 agents
+    # Risk Analyst: NEXUS and SHERLOCK allowed; FINN and ATLAS denied
     risk = _identity(user_id=uid, role=DashboardRole.RISK_ANALYST)
-    for agent in AgentName:
+    for allowed_agent in (AgentName.NEXUS, AgentName.SHERLOCK):
+        ctx = await engine.authorize_agent(identity=risk, agent=allowed_agent)
+        assert ctx.effective_scope == DataScope.RISK_SCOPE
+    for denied_agent in (AgentName.FINN, AgentName.ATLAS):
         with pytest.raises(AuthorizationError):
-            await engine.authorize_agent(identity=risk, agent=agent)
+            await engine.authorize_agent(identity=risk, agent=denied_agent)
 
     # Business Analyst: NEXUS and ATLAS allowed; FINN and SHERLOCK denied
     biz = _identity(user_id=uid, role=DashboardRole.BUSINESS_ANALYST)

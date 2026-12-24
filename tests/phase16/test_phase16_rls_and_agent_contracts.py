@@ -161,12 +161,14 @@ async def test_phase16_offline_rbac_customer_isolation_and_inactive_denial() -> 
     with pytest.raises(AuthorizationError):
         await perm.authorize_agent(identity=unassigned, agent=AgentName.NEXUS)
 
-    # 5 & 6. Admin allowed; Risk Analyst denied ALL agents (incl. ATLAS)
+    # 5 & 6. Admin allowed; Risk Analyst allowed SHERLOCK, denied ATLAS and FINN
     risk = _identity(role=DashboardRole.RISK_ANALYST)
     with pytest.raises(AuthorizationError):
         await perm.authorize_agent(identity=risk, agent=AgentName.ATLAS)
     with pytest.raises(AuthorizationError):
-        await perm.authorize_agent(identity=risk, agent=AgentName.SHERLOCK)
+        await perm.authorize_agent(identity=risk, agent=AgentName.FINN)
+    risk_ctx = await perm.authorize_agent(identity=risk, agent=AgentName.SHERLOCK)
+    assert risk_ctx.effective_scope.value == "risk_scope"
     admin = _identity(role=DashboardRole.ADMIN)
     admin_ctx = await perm.authorize_agent(identity=admin, agent=AgentName.ATLAS)
     assert admin_ctx.effective_scope.value == "admin_scope"

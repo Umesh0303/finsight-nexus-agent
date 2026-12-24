@@ -92,6 +92,11 @@ class PostgresDatabase:
         return self._schema
 
     @property
+    def role(self) -> Literal["api", "worker"]:
+        """Return configured runtime role ('api' or 'worker')."""
+        return self._role
+
+    @property
     def prepare_threshold(self) -> int | None:
         """Return configured psycopg prepared-statement threshold."""
         return self._prepare_threshold
@@ -179,6 +184,10 @@ class PostgresDatabase:
         is_worker: bool = False,
     ) -> AsyncIterator["PostgresUnitOfWork"]:
         """Yield an explicit transactional UnitOfWork (commits on success, rolls back on error)."""
+        if is_worker and self._role != "worker":
+            raise PermissionError(
+                "API database connection cannot assume worker actor context."
+            )
         async with self._pool.connection() as conn:
             uow = PostgresUnitOfWork(conn, schema=self._schema)
             try:

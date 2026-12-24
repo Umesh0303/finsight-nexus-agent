@@ -1,13 +1,19 @@
 """Deterministic Decimal business intelligence analyzers for ATLAS."""
 
 from collections import defaultdict
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
+from uuid import uuid4
 
 from src.agents.atlas.schemas import (
+    AtlasDashboardContract,
     BusinessMetric,
     CustomerSegment,
+    DashboardChart,
+    DashboardFilterSpec,
+    DashboardKPI,
+    DashboardTable,
     MerchantPerformance,
     PeriodComparison,
 )
@@ -467,3 +473,292 @@ class AtlasBusinessAnalyzer:
 
         segments.sort(key=lambda s: (s.customer_count, s.avg_spend), reverse=True)
         return segments, limitations
+
+    def build_dashboard(
+        self,
+        *,
+        rankings: list[MerchantPerformance],
+        segments: list[CustomerSegment],
+        metrics: list[BusinessMetric],
+        currency: str,
+        period_label: str,
+        data_source: str,
+        is_mock: bool,
+        title: str = "ATLAS Business Intelligence Dashboard",
+        description: str = (
+            "Interactive merchant performance, transaction volume, and customer "
+            "segmentation dashboard generated from authorized aggregate records."
+        ),
+        filters: dict[str, Any] | None = None,
+    ) -> AtlasDashboardContract:
+        """Build a structured interactive dashboard contract from analyzed data."""
+        active_filters = filters or {}
+        merchant_filter = str(active_filters.get("merchant_id") or "").strip()
+        category_filter = str(active_filters.get("category") or "").strip().lower()
+        segment_filter = str(active_filters.get("segment_name") or "").strip().lower()
+        date_range_filter = str(active_filters.get("date_range") or period_label).strip()
+
+        filtered_rankings = [
+            m
+            for m in rankings
+            if (not merchant_filter or m.merchant_id == merchant_filter)
+            and (not category_filter or m.category.lower() == category_filter)
+        ]
+        filtered_segments = [
+            s
+            for s in segments
+            if not segment_filter or s.segment_name.lower() == segment_filter
+        ]
+
+        total_volume = sum((m.gross_volume for m in filtered_rankings), Decimal("0.00"))
+        total_tx = sum(m.transaction_count for m in filtered_rankings)
+        total_seg_customers = sum(s.customer_count for s in filtered_segments)
+
+        kpis: list[DashboardKPI] = [
+            DashboardKPI(
+                kpi_id="kpi-total-merchant-volume",
+                label="Total Merchant Volume",
+                value=str(_q2(total_volume)),
+                unit=currency,
+                period=date_range_filter,
+                trend_direction="up" if total_volume > Decimal("0.00") else "neutral",
+                drill_down_ref="table:merchant-rankings",
+            ),
+            DashboardKPI(
+                kpi_id="kpi-total-transactions",
+                label="Total Transactions",
+                value=str(total_tx),
+                unit="count",
+                period=date_range_filter,
+                trend_direction="up" if total_tx > 0 else "neutral",
+                drill_down_ref="table:merchant-rankings",
+            ),
+            DashboardKPI(
+                kpi_id="kpi-active-merchants",
+                label="Analyzed Merchants",
+                value=str(len(filtered_rankings)),
+                unit="merchants",
+                period=date_range_filter,
+                trend_direction="neutral",
+                drill_down_ref="table:merchant-rankings",
+            ),
+            DashboardKPI(
+                kpi_id="kpi-segmented-customers",
+                label="Segmented Customers",
+                value=str(total_seg_customers),
+                unit="customers",
+                period=date_range_filter,
+                trend_direction="neutral",
+                drill_down_ref="table:customer-segments",
+            ),
+        ]
+
+        filter_specs: list[DashboardFilterSpec] = [
+            DashboardFilterSpec(
+                filter_id="date_range",
+                label="Date Range",
+                filter_type="select",
+                options=[
+                    {"value": period_label, "label": period_label.replace("_", " ").title()},
+                    {"value": "last_7_days", "label": "Last 7 Days"},
+                    {"value": "last_30_days", "label": "Last 30 Days"},
+                    {"value": "last_90_days", "label": "Last 90 Days"},
+                ],
+                selected_values=[date_range_filter],
+            ),
+            DashboardFilterSpec(
+                filter_id="merchant_id",
+                label="Merchant",
+                filter_type="select",
+                options=[
+                    {"value": m.merchant_id, "label": m.merchant_name} for m in rankings
+                ],
+                selected_values=[merchant_filter] if merchant_filter else [],
+            ),
+            DashboardFilterSpec(
+                filter_id="category",
+                label="Category",
+                filter_type="select",
+                options=[
+                    {"value": c, "label": c.title()}
+                    for c in sorted({m.category for m in rankings})
+                ],
+                selected_values=[category_filter] if category_filter else [],
+            ),
+            DashboardFilterSpec(
+                filter_id="segment_name",
+                label="Customer Segment",
+                filter_type="select",
+                options=[
+                    {
+                        "value": s.segment_name,
+                        "label": s.segment_name.replace("_", " ").title(),
+                    }
+                    for s in segments
+                ],
+                selected_values=[segment_filter] if segment_filter else [],
+            ),
+            DashboardFilterSpec(
+                filter_id="status",
+                label="Transaction Status",
+                filter_type="select",
+                options=[
+                    {"value": "settled", "label": "Settled"},
+                    {"value": "pending", "label": "Pending"},
+                    {"value": "failed", "label": "Failed"},
+                    {"value": "reversed", "label": "Reversed"},
+                ],
+                selected_values=(
+                    [str(active_filters["status"])] if active_filters.get("status") else []
+                ),
+            ),
+        ]
+
+        category_totals: dict[str, Decimal] = defaultdict(lambda: Decimal("0.00"))
+        for m in filtered_rankings:
+            category_totals[m.category] += m.gross_volume
+
+        charts: list[DashboardChart] = [
+            DashboardChart(
+                chart_id="merchant-volume-bar",
+                chart_type="bar",
+                title="Merchant Volume Ranking",
+                x_axis="merchant_name",
+                y_axis="gross_volume",
+                series=[{"key": "gross_volume", "label": f"Volume ({currency})"}],
+                data=[
+                    {
+                        "merchant_id": m.merchant_id,
+                        "merchant_name": m.merchant_name,
+                        "category": m.category,
+                        "gross_volume": float(m.gross_volume),
+                        "transaction_count": m.transaction_count,
+                    }
+                    for m in filtered_rankings
+                ],
+                applicable_filters=["date_range", "merchant_id", "category", "status"],
+                cross_filter_key="merchant_id",
+            ),
+            DashboardChart(
+                chart_id="merchant-tx-trend-line",
+                chart_type="line",
+                title="Transaction Count & Volume Distribution",
+                x_axis="merchant_name",
+                y_axis="transaction_count",
+                series=[
+                    {"key": "transaction_count", "label": "Transactions"},
+                    {"key": "gross_volume", "label": f"Volume ({currency})"},
+                ],
+                data=[
+                    {
+                        "merchant_id": m.merchant_id,
+                        "merchant_name": m.merchant_name,
+                        "transaction_count": m.transaction_count,
+                        "gross_volume": float(m.gross_volume),
+                    }
+                    for m in filtered_rankings
+                ],
+                applicable_filters=["date_range", "merchant_id", "category", "status"],
+                cross_filter_key="merchant_id",
+            ),
+            DashboardChart(
+                chart_id="category-share-donut",
+                chart_type="donut",
+                title="Volume Share by Merchant Category",
+                x_axis="category",
+                y_axis="gross_volume",
+                series=[{"key": "gross_volume", "label": f"Share ({currency})"}],
+                data=[
+                    {"category": cat, "gross_volume": float(_q2(vol))}
+                    for cat, vol in sorted(
+                        category_totals.items(), key=lambda item: item[1], reverse=True
+                    )
+                ],
+                applicable_filters=["date_range", "category"],
+                cross_filter_key="category",
+            ),
+            DashboardChart(
+                chart_id="segment-distribution-pie",
+                chart_type="pie",
+                title="Customer Segmentation Distribution",
+                x_axis="segment_name",
+                y_axis="customer_count",
+                series=[{"key": "customer_count", "label": "Customers"}],
+                data=[
+                    {
+                        "segment_name": s.segment_name,
+                        "customer_count": s.customer_count,
+                        "avg_spend": float(s.avg_spend),
+                    }
+                    for s in filtered_segments
+                ],
+                applicable_filters=["segment_name"],
+                cross_filter_key="segment_name",
+            ),
+        ]
+
+        tables: list[DashboardTable] = [
+            DashboardTable(
+                table_id="merchant-rankings",
+                title="Merchant Performance Rankings",
+                columns=[
+                    {"key": "merchant_id", "label": "Merchant ID"},
+                    {"key": "merchant_name", "label": "Merchant"},
+                    {"key": "category", "label": "Category"},
+                    {"key": "transaction_count", "label": "Transactions"},
+                    {"key": "gross_volume", "label": f"Gross Volume ({currency})"},
+                ],
+                rows=[
+                    {
+                        "merchant_id": m.merchant_id,
+                        "merchant_name": m.merchant_name,
+                        "category": m.category,
+                        "transaction_count": m.transaction_count,
+                        "gross_volume": str(m.gross_volume),
+                    }
+                    for m in filtered_rankings
+                ],
+                applicable_filters=["date_range", "merchant_id", "category", "status"],
+                drill_down_key="merchant_id",
+            ),
+            DashboardTable(
+                table_id="customer-segments",
+                title="Customer Behavioral Segments",
+                columns=[
+                    {"key": "segment_name", "label": "Segment"},
+                    {"key": "customer_count", "label": "Customers"},
+                    {"key": "avg_spend", "label": f"Avg Spend ({currency})"},
+                ],
+                rows=[
+                    {
+                        "segment_name": s.segment_name,
+                        "customer_count": s.customer_count,
+                        "avg_spend": str(s.avg_spend),
+                    }
+                    for s in filtered_segments
+                ],
+                applicable_filters=["segment_name"],
+                drill_down_key="segment_name",
+            ),
+        ]
+
+        return AtlasDashboardContract(
+            dashboard_id=f"dash-{uuid4().hex[:12]}",
+            title=title,
+            description=description,
+            generated_at=datetime.now(UTC),
+            data_source=data_source,
+            filters=filter_specs,
+            kpis=kpis,
+            charts=charts,
+            tables=tables,
+            metadata={
+                "is_mock": is_mock,
+                "currency": currency,
+                "period_label": date_range_filter,
+                "metric_count": len(metrics),
+                "cross_filtering_enabled": True,
+                "drill_down_enabled": True,
+                "applied_filters": active_filters,
+            },
+        )
