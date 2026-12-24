@@ -464,7 +464,7 @@ class PostgresTaskRepository:
         now = datetime.now(UTC)
         lease_expires = now + timedelta(seconds=lease_seconds)
 
-        async with self._db.unit_of_work(is_worker=True) as uow:
+        async with _open_uow(self._db, is_worker=True) as uow:
             cur = await uow.conn.execute(
                 _q(
                     self._db.schema,
@@ -563,7 +563,7 @@ class PostgresTaskRepository:
         )
         now = datetime.now(UTC)
 
-        async with self._db.unit_of_work(is_worker=True) as uow:
+        async with _open_uow(self._db, is_worker=True) as uow:
             cur = await uow.conn.execute(
                 _q(
                     self._db.schema,
@@ -633,7 +633,7 @@ class PostgresTaskRepository:
     async def reconcile_pending_outbox(self, *, limit: int = 20) -> list[OutboxRecord]:
         """Fetch due pending outbox entries under SKIP LOCKED for relay/sweep."""
         now = datetime.now(UTC)
-        async with self._db.unit_of_work(is_worker=True) as uow:
+        async with _open_uow(self._db, is_worker=True) as uow:
             cur = await uow.conn.execute(
                 _q(
                     self._db.schema,
@@ -663,7 +663,7 @@ class PostgresTaskRepository:
 
     async def mark_outbox_published(self, outbox_id: UUID) -> None:
         now = datetime.now(UTC)
-        async with self._db.unit_of_work(is_worker=True) as uow:
+        async with _open_uow(self._db, is_worker=True) as uow:
             await uow.conn.execute(
                 _q(
                     self._db.schema,
@@ -680,7 +680,7 @@ class PostgresTaskRepository:
         """Increment outbox attempts and dead-letter after _MAX_OUTBOX_ATTEMPTS."""
         now = datetime.now(UTC)
         next_retry = now + timedelta(seconds=backoff_seconds)
-        async with self._db.unit_of_work(is_worker=True) as uow:
+        async with _open_uow(self._db, is_worker=True) as uow:
             cur = await uow.conn.execute(
                 _q(
                     self._db.schema,
