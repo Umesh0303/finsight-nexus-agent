@@ -13,7 +13,7 @@ from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
 from src.config.settings import Settings
-from src.data_access.test_safety import validate_safe_schema_name
+from src.data_access.test_safety import validate_safe_schema_name, validate_staging_target
 
 
 class StaleFencingTokenError(RuntimeError):
@@ -42,22 +42,64 @@ def _ensure_compatible_event_loop() -> None:
         )
 
 
+def resolve_database_dsn(settings: Settings, *, role: Literal["api", "worker"]) -> str:
+    """Resolve and validate the PostgreSQL DSN for the requested runtime role."""
+    if role not in {"api", "worker"}:
+        raise ValueError("role must be either 'api' or 'worker'.")
+
+    if settings.staging_environment.strip().lower() == "staging":
+        other_dsns = (
+            settings.database_url.get_secret_value(),
+            settings.worker_database_url.get_secret_value(),
+        )
+        api_staging_dsn = settings.staging_database_url.get_secret_value().strip()
+        if role == "worker":
+            worker_staging_dsn = settings.staging_worker_database_url.get_secret_value().strip()
+            validate_staging_target(
+                staging_dsn=worker_staging_dsn,
+                staging_project_ref=settings.staging_project_ref,
+                staging_allowed_db_name=settings.staging_allowed_db_name,
+                staging_environment=settings.staging_environment,
+                environment=settings.environment,
+                role="worker",
+                other_non_staging_dsns=other_dsns,
+            )
+            if api_staging_dsn and worker_staging_dsn == api_staging_dsn:
+                raise ValueError(
+                    "STAGING_WORKER_DATABASE_URL must use a separate login identity "
+                    "from STAGING_DATABASE_URL."
+                )
+            return worker_staging_dsn
+
+        validate_staging_target(
+            staging_dsn=api_staging_dsn,
+            staging_project_ref=settings.staging_project_ref,
+            staging_allowed_db_name=settings.staging_allowed_db_name,
+            staging_environment=settings.staging_environment,
+            environment=settings.environment,
+            role="api",
+            other_non_staging_dsns=other_dsns,
+        )
+        return api_staging_dsn
+
+    if role == "worker":
+        dsn = (
+            settings.worker_database_url.get_secret_value()
+            or settings.database_url.get_secret_value()
+        )
+    else:
+        dsn = settings.database_url.get_secret_value()
+    if not dsn:
+        raise ValueError("database_url must be configured when persistence_backend='postgres'.")
+    return dsn
+
+
 class PostgresDatabase:
     """Managed async PostgreSQL pool compatible with Supabase transaction poolers."""
 
     def __init__(self, settings: Settings, *, role: Literal["api", "worker"] = "api") -> None:
-        if role not in {"api", "worker"}:
-            raise ValueError("role must be either 'api' or 'worker'.")
+        dsn = resolve_database_dsn(settings, role=role)
         self._role: Literal["api", "worker"] = role
-        if role == "worker":
-            dsn = (
-                settings.worker_database_url.get_secret_value()
-                or settings.database_url.get_secret_value()
-            )
-        else:
-            dsn = settings.database_url.get_secret_value()
-        if not dsn:
-            raise ValueError("database_url must be configured when persistence_backend='postgres'.")
         self._schema = validate_safe_schema_name(settings.agent_db_schema)
         self._prepare_threshold = settings.database_prepare_threshold
         self._connect_timeout_seconds = settings.database_connect_timeout_seconds

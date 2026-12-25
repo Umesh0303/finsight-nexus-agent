@@ -25,6 +25,8 @@ _RESERVED_SYSTEM_SCHEMAS = frozenset(
     }
 )
 _PROD_HOST_MARKERS = ("prod", "production", "live")
+PRODUCTION_SUPABASE_PROJECT_REF = "ncfzjltffljconwihvpk"
+_STAGING_PROJECT_REF_RE = re.compile(r"^[a-z0-9-]{4,63}$")
 _LOCALHOST_HOSTS = frozenset({"localhost"})
 _KNOWN_SHARED_FINSIGHT_HOSTS = frozenset({"aws-0-ap-south-1.pooler.supabase.com"})
 _SUPABASE_DIRECT_HOST_RE = re.compile(r"^db\.([a-z0-9-]{4,63})\.supabase\.co$")
@@ -315,3 +317,111 @@ def validate_isolated_test_target(
             )
 
     return safe_schema
+
+
+def validate_staging_target(
+    *,
+    staging_dsn: str,
+    staging_project_ref: str,
+    staging_allowed_db_name: str,
+    staging_environment: str,
+    environment: str,
+    role: str = "api",
+    other_non_staging_dsns: tuple[str, ...] = (),
+) -> tuple[str, str, str]:
+    """Fail closed unless explicit staging database configuration is isolated from production.
+
+    Returns (host, db_name, project_ref) without ever including secrets or raw DSNs.
+    """
+    if staging_environment.strip().lower() != "staging":
+        raise ValueError(
+            "Explicit staging mode requires STAGING_ENVIRONMENT='staging'."
+        )
+    if environment.strip().lower() == "production":
+        raise ValueError(
+            "Conflicting environment settings: STAGING_ENVIRONMENT='staging' "
+            "cannot be combined with ENVIRONMENT='production'."
+        )
+
+    normalized_ref = staging_project_ref.strip().lower()
+    if not normalized_ref or not _STAGING_PROJECT_REF_RE.fullmatch(normalized_ref):
+        raise ValueError(
+            "STAGING_PROJECT_REF must be explicitly configured as a valid project reference."
+        )
+    if normalized_ref == PRODUCTION_SUPABASE_PROJECT_REF:
+        raise ValueError(
+            "STAGING_PROJECT_REF must not equal the production Supabase project reference."
+        )
+
+    allowed_db = staging_allowed_db_name.strip().lower()
+    if not allowed_db:
+        raise ValueError("STAGING_ALLOWED_DB_NAME must be explicitly configured.")
+
+    if not staging_dsn or not staging_dsn.strip():
+        var_name = "STAGING_WORKER_DATABASE_URL" if role == "worker" else "STAGING_DATABASE_URL"
+        raise ValueError(
+            f"{var_name} must be explicitly configured for staging {role} connections; "
+            "fallback to production DATABASE_URL is forbidden."
+        )
+
+    label = f"Staging {role} DSN"
+    try:
+        host, db_name, _, port = _parse_postgres_dsn(dsn=staging_dsn, label=label)
+    except TestEnvironmentSafetyError as exc:
+        raise ValueError(str(exc)) from None
+
+    if db_name != allowed_db:
+        raise ValueError(
+            f"{label} database name '{db_name}' does not match STAGING_ALLOWED_DB_NAME "
+            f"('{allowed_db}')."
+        )
+
+    if any(marker in host for marker in _PROD_HOST_MARKERS) or any(
+        marker in db_name for marker in _PROD_HOST_MARKERS
+    ):
+        raise ValueError(
+            f"Refusing staging {role} connection to production-labeled target ({host}/{db_name})."
+        )
+
+    dsn_ref = extract_supabase_project_ref(staging_dsn)
+    if _is_supabase_host(host) and dsn_ref is None:
+        raise ValueError(
+            f"{label} targets a Supabase host without a valid project reference."
+        )
+    if dsn_ref is not None:
+        if dsn_ref == PRODUCTION_SUPABASE_PROJECT_REF:
+            raise ValueError(
+                f"{label} targets the production Supabase project and is forbidden."
+            )
+        if dsn_ref != normalized_ref:
+            raise ValueError(
+                f"{label} project reference '{dsn_ref}' conflicts with STAGING_PROJECT_REF "
+                f"('{normalized_ref}')."
+            )
+
+    for other_dsn in other_non_staging_dsns:
+        if not other_dsn or not other_dsn.strip():
+            continue
+        if staging_dsn.strip() == other_dsn.strip():
+            raise ValueError(
+                f"{label} must not reuse DATABASE_URL or WORKER_DATABASE_URL."
+            )
+        other_ref = extract_supabase_project_ref(other_dsn)
+        if other_ref and other_ref == normalized_ref:
+            raise ValueError(
+                f"STAGING_PROJECT_REF '{normalized_ref}' conflicts with configured "
+                "non-staging DATABASE_URL/WORKER_DATABASE_URL."
+            )
+        try:
+            other_host, other_db, _, other_port = _parse_postgres_dsn(
+                dsn=other_dsn, label="Non-staging DSN"
+            )
+        except TestEnvironmentSafetyError:
+            continue
+        if (host, port, db_name) == (other_host, other_port, other_db):
+            raise ValueError(
+                f"{label} resolves to the same target ({host}:{port}/{db_name}) as "
+                "non-staging DATABASE_URL/WORKER_DATABASE_URL."
+            )
+
+    return host, db_name, (dsn_ref or normalized_ref)

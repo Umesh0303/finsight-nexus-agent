@@ -62,6 +62,11 @@ class Settings(BaseSettings):
     supabase_active_account_statuses: list[str] = Field(default_factory=lambda: ["active"])
     database_url: SecretStr = SecretStr("")
     worker_database_url: SecretStr = SecretStr("")
+    staging_database_url: SecretStr = SecretStr("")
+    staging_worker_database_url: SecretStr = SecretStr("")
+    staging_project_ref: str = ""
+    staging_allowed_db_name: str = ""
+    staging_environment: str = ""
     agent_db_schema: str = "agent_system"
     persistence_backend: Literal["memory", "postgres"] = "memory"
     task_execution_mode: Literal["inline", "worker"] = "inline"
@@ -125,6 +130,48 @@ class Settings(BaseSettings):
                 "Wildcard '*' CORS origin cannot be combined with allow_credentials=True "
                 "in staging or production."
             )
+        if self.staging_environment:
+            staging_env = self.staging_environment.strip().lower()
+            if staging_env != "staging":
+                raise ValueError("staging_environment must be 'staging' when configured.")
+            if self.environment == "production":
+                raise ValueError(
+                    "Conflicting environment settings: STAGING_ENVIRONMENT='staging' "
+                    "cannot be combined with ENVIRONMENT='production'."
+                )
+            if self.persistence_backend == "postgres":
+                from src.data_access.test_safety import validate_staging_target
+
+                other_dsns = (
+                    self.database_url.get_secret_value(),
+                    self.worker_database_url.get_secret_value(),
+                )
+                api_staging = self.staging_database_url.get_secret_value().strip()
+                validate_staging_target(
+                    staging_dsn=api_staging,
+                    staging_project_ref=self.staging_project_ref,
+                    staging_allowed_db_name=self.staging_allowed_db_name,
+                    staging_environment=self.staging_environment,
+                    environment=self.environment,
+                    role="api",
+                    other_non_staging_dsns=other_dsns,
+                )
+                if self.task_execution_mode == "worker":
+                    worker_staging = self.staging_worker_database_url.get_secret_value().strip()
+                    validate_staging_target(
+                        staging_dsn=worker_staging,
+                        staging_project_ref=self.staging_project_ref,
+                        staging_allowed_db_name=self.staging_allowed_db_name,
+                        staging_environment=self.staging_environment,
+                        environment=self.environment,
+                        role="worker",
+                        other_non_staging_dsns=other_dsns,
+                    )
+                    if worker_staging == api_staging:
+                        raise ValueError(
+                            "STAGING_WORKER_DATABASE_URL must use a separate login identity "
+                            "from STAGING_DATABASE_URL."
+                        )
         if self.environment == "production" and self.debug:
             raise ValueError("debug=True is not permitted when environment='production'.")
         if self.task_execution_mode == "worker" and self.persistence_backend != "postgres":
@@ -135,6 +182,7 @@ class Settings(BaseSettings):
             self.environment in {"staging", "production"}
             and self.persistence_backend == "postgres"
             and self.task_execution_mode == "worker"
+            and self.staging_environment.strip().lower() != "staging"
         ):
             api_dsn = self.database_url.get_secret_value().strip()
             worker_dsn = self.worker_database_url.get_secret_value().strip()

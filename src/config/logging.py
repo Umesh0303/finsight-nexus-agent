@@ -20,6 +20,10 @@ _SENSITIVE_KEYS = frozenset(
         "supabase_jwt_secret",
         "supabase_anon_key",
         "database_url",
+        "worker_database_url",
+        "staging_database_url",
+        "staging_worker_database_url",
+        "nexus_test_database_url",
         "ssn",
         "account_number",
     }
@@ -33,7 +37,8 @@ def _scrub_sensitive_fields(
     for key in list(event_dict.keys()):
         lowered = key.lower()
         if lowered in _SENSITIVE_KEYS or any(
-            marker in lowered for marker in ("secret", "token", "password", "api_key")
+            marker in lowered
+            for marker in ("secret", "token", "password", "api_key", "database_url")
         ):
             event_dict[key] = "[REDACTED]"
     return event_dict
