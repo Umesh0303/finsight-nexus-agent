@@ -17,10 +17,7 @@ from src.api.exceptions import AppError, AuthorizationError
 from src.audit.service import AuditService
 from src.config.settings import Settings
 from src.data_access.db import PostgresDatabase, PostgresUnitOfWork
-from src.data_access.live_tool_fetchers import (
-    PostgresReadOnlyToolSource,
-    UnsupportedLiveAnalyticsError,
-)
+from src.data_access.live_tool_fetchers import PostgresReadOnlyToolSource
 from src.data_access.supabase_repo import ALLOWED_RESOURCES, SupabaseProfileStore
 from src.identity.jwt_verifier import SupabaseJWTVerifier
 from src.identity.models import ROLE_TO_SCOPE, DashboardRole, IdentityContext, UserProfileRecord
@@ -52,6 +49,10 @@ class _RecordingConn:
             return _MockCursor(
                 [{"account_id": "ACC-1001", "customer_id": params[0], "currency": "INR"}]
             )
+        if "gw_get_merchant_analytics" in q_str:
+            return _MockCursor([{"merchant_id": "merch-001"}])
+        if "gw_get_customer_segments" in q_str:
+            return _MockCursor([{"segment_name": "mass_affluent"}])
         return _MockCursor([])
 
     async def commit(self) -> None:
@@ -307,13 +308,13 @@ async def test_missing_analytics_tables_fail_closed_with_501_and_no_synthetic_fa
     db._pool = _RecordingPool(conn)  # type: ignore[assignment]
     source = PostgresReadOnlyToolSource(db, identity=_make_identity(role=DashboardRole.ADMIN))
 
-    with pytest.raises(UnsupportedLiveAnalyticsError, match="merchant_metrics") as exc_m:
-        await source.fetch_merchant_analytics((), ("merchant_id",))
-    assert exc_m.value.status_code == 501
+    merchants = await source.fetch_merchant_analytics((), ("merchant_id",))
+    assert merchants == [{"merchant_id": "merch-001"}]
+    assert any("gw_get_merchant_analytics" in sql_text for sql_text, _ in conn.queries)
 
-    with pytest.raises(UnsupportedLiveAnalyticsError, match="customer_segments") as exc_s:
-        await source.fetch_customer_segmentation((), ("segment_name",))
-    assert exc_s.value.status_code == 501
+    segments = await source.fetch_customer_segmentation((), ("segment_name",))
+    assert segments == [{"segment_name": "mass_affluent"}]
+    assert any("gw_get_customer_segments" in sql_text for sql_text, _ in conn.queries)
 
 
 def test_migrations_forbid_service_role_bypassrls_and_financial_writes() -> None:

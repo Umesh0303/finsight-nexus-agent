@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from decimal import Decimal, InvalidOperation
 from typing import Any
 from uuid import UUID
 
@@ -43,7 +44,19 @@ _ALLOWED_COLUMNS: frozenset[str] = frozenset(
         "resolved_date",
         "loss_amount_inr",
         "alert_date",
+        # Verified Phase 29 ATLAS aggregate gateway columns
+        "merchant_name",
+        "total_volume",
+        "tx_count",
+        "segment_name",
+        "customer_count",
+        "avg_spend",
     }
+)
+
+_RAW_FINANCIAL_ALLOWED_ROLES: frozenset[DashboardRole] = frozenset({DashboardRole.ADMIN})
+_ATLAS_GATEWAY_ALLOWED_ROLES: frozenset[DashboardRole] = frozenset(
+    {DashboardRole.ADMIN, DashboardRole.BUSINESS_ANALYST}
 )
 
 
@@ -68,18 +81,17 @@ def _select_columns(fields: tuple[str, ...]) -> sql.Composed:
     return sql.SQL(", ").join(sql.Identifier(f) for f in fields)
 
 
-def _validate_actor_identity(identity: IdentityContext | None) -> IdentityContext:
-    """Fail closed unless a trusted, active, non-restricted IdentityContext is bound."""
+def _validate_actor_identity(
+    identity: IdentityContext | None,
+    *,
+    allowed_roles: frozenset[DashboardRole] = _RAW_FINANCIAL_ALLOWED_ROLES,
+) -> IdentityContext:
+    """Fail closed unless a trusted, active, authorized IdentityContext is bound."""
     if identity is None:
         raise PermissionError("Trusted actor IdentityContext is required for database access.")
     if identity.account_status.strip().lower() != "active":
         raise PermissionError("Actor account is not active.")
-    if identity.role in {
-        DashboardRole.CUSTOMER,
-        DashboardRole.UNASSIGNED,
-        DashboardRole.RISK_ANALYST,
-        DashboardRole.BUSINESS_ANALYST,
-    }:
+    if identity.role not in allowed_roles:
         raise PermissionError(f"Role '{identity.role.value}' is not permitted for database tools.")
     expected_scope = ROLE_TO_SCOPE.get(identity.role, DataScope.NONE)
     if (
@@ -88,6 +100,62 @@ def _validate_actor_identity(identity: IdentityContext | None) -> IdentityContex
     ):
         raise PermissionError("Actor authorized_scope does not match canonical role scope.")
     return identity
+
+
+def _normalize_atlas_rows(
+    *,
+    rows: list[dict[str, Any]],
+    fields: tuple[str, ...],
+    numeric_fields: frozenset[str],
+    int_fields: frozenset[str],
+    min_int_values: dict[str, int],
+) -> list[dict[str, Any]]:
+    """Validate and normalize aggregate rows returned by ATLAS PostgreSQL gateway functions."""
+    normalized: list[dict[str, Any]] = []
+    for raw_row in rows:
+        if not isinstance(raw_row, dict):
+            raise ValueError("Malformed ATLAS gateway response row.")
+        clean_row: dict[str, Any] = {}
+        for field in fields:
+            if field not in raw_row or raw_row[field] is None:
+                raise ValueError(f"ATLAS gateway response missing required field '{field}'.")
+            value = raw_row[field]
+            if field in int_fields:
+                if isinstance(value, bool):
+                    raise ValueError(f"ATLAS gateway field '{field}' must be an integer.")
+                try:
+                    int_val = int(value)
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(
+                        f"ATLAS gateway field '{field}' must be an integer."
+                    ) from exc
+                min_allowed = min_int_values.get(field, 0)
+                if int_val < min_allowed:
+                    raise ValueError(
+                        f"ATLAS gateway field '{field}' violates minimum threshold ({min_allowed})."
+                    )
+                clean_row[field] = int_val
+            elif field in numeric_fields:
+                if isinstance(value, bool):
+                    raise ValueError(f"ATLAS gateway field '{field}' must be numeric.")
+                try:
+                    dec_val = Decimal(str(value))
+                except (InvalidOperation, TypeError, ValueError) as exc:
+                    raise ValueError(
+                        f"ATLAS gateway field '{field}' must be numeric."
+                    ) from exc
+                if not dec_val.is_finite() or dec_val < Decimal("0"):
+                    raise ValueError(
+                        f"ATLAS gateway field '{field}' must be a non-negative finite number."
+                    )
+                clean_row[field] = f"{dec_val:.2f}"
+            else:
+                text_val = str(value).strip()
+                if not text_val:
+                    raise ValueError(f"ATLAS gateway field '{field}' must not be blank.")
+                clean_row[field] = text_val
+        normalized.append(clean_row)
+    return normalized
 
 
 def _resolve_text_customer_ids(
@@ -119,8 +187,15 @@ class PostgresReadOnlyToolSource:
         self._db = db
         self._bound_identity = identity
 
-    def _resolve_actor(self) -> IdentityContext:
-        return _validate_actor_identity(self._bound_identity or get_active_gateway_identity())
+    def _resolve_actor(
+        self,
+        *,
+        allowed_roles: frozenset[DashboardRole] = _RAW_FINANCIAL_ALLOWED_ROLES,
+    ) -> IdentityContext:
+        return _validate_actor_identity(
+            self._bound_identity or get_active_gateway_identity(),
+            allowed_roles=allowed_roles,
+        )
 
     async def _query_gateway(
         self,
@@ -128,8 +203,10 @@ class PostgresReadOnlyToolSource:
         function_name: str,
         fields: tuple[str, ...],
         params: tuple[Any, ...],
+        allowed_roles: frozenset[DashboardRole] = _RAW_FINANCIAL_ALLOWED_ROLES,
+        read_only: bool = True,
     ) -> list[dict[str, Any]]:
-        actor = self._resolve_actor()
+        actor = self._resolve_actor(allowed_roles=allowed_roles)
         cols = _select_columns(fields)
         placeholders = sql.SQL(", ").join(sql.Placeholder() for _ in params)
         query = sql.SQL("SELECT {cols} FROM {schema}.{fn}({args})").format(
@@ -144,7 +221,8 @@ class PostgresReadOnlyToolSource:
             actor_scope=actor.authorized_scope.value,
             actor_customer_id=actor.customer_id,
         ) as uow:
-            await uow.conn.execute("SET TRANSACTION READ ONLY")
+            if read_only:
+                await uow.conn.execute("SET TRANSACTION READ ONLY")
             cur = await uow.conn.execute(query, params)
             rows = await cur.fetchall()
             return [dict(row) for row in rows]
@@ -206,16 +284,42 @@ class PostgresReadOnlyToolSource:
     async def fetch_merchant_analytics(
         self, customer_ids: Sequence[str | UUID], fields: tuple[str, ...]
     ) -> list[dict[str, Any]]:
-        _ = (customer_ids, fields)
-        self._resolve_actor()
-        raise UnsupportedLiveAnalyticsError("merchant_metrics")
+        if customer_ids:
+            raise ValueError("get_merchant_analytics does not accept customer_ids.")
+        rows = await self._query_gateway(
+            function_name="gw_get_merchant_analytics",
+            fields=fields,
+            params=(),
+            allowed_roles=_ATLAS_GATEWAY_ALLOWED_ROLES,
+            read_only=False,
+        )
+        return _normalize_atlas_rows(
+            rows=rows,
+            fields=fields,
+            numeric_fields=frozenset({"total_volume"}),
+            int_fields=frozenset({"tx_count"}),
+            min_int_values={"tx_count": 0},
+        )
 
     async def fetch_customer_segmentation(
         self, customer_ids: Sequence[str | UUID], fields: tuple[str, ...]
     ) -> list[dict[str, Any]]:
-        _ = (customer_ids, fields)
-        self._resolve_actor()
-        raise UnsupportedLiveAnalyticsError("customer_segments")
+        if customer_ids:
+            raise ValueError("get_customer_segmentation does not accept customer_ids.")
+        rows = await self._query_gateway(
+            function_name="gw_get_customer_segments",
+            fields=fields,
+            params=(),
+            allowed_roles=_ATLAS_GATEWAY_ALLOWED_ROLES,
+            read_only=False,
+        )
+        return _normalize_atlas_rows(
+            rows=rows,
+            fields=fields,
+            numeric_fields=frozenset({"avg_spend"}),
+            int_fields=frozenset({"customer_count"}),
+            min_int_values={"customer_count": 5},
+        )
 
     def as_finn_registry(self) -> dict[str, ToolFetcher]:
         return {

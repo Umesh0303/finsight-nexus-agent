@@ -1,49 +1,102 @@
-# Repository Cleanup Audit (`NEXUS agent`)
+# Repository Cleanup Audit (Pre-Phase 29.6 Push)
 
-**Date:** 2026-12-24  
-**Objective:** Clean, lightweight, production-oriented repository preserving all runtime, security, test, migration, and deployment functionality.
-
----
-
-## 1. File Classification
-
-1. **Essential Runtime Files (`src/`):**
-   - `src/agents/` (`atlas`, `finn`, `nexus`, `sherlock`), `src/api/`, `src/approvals/`, `src/audit/`, `src/config/`, `src/data_access/`, `src/execution/`, `src/fraud_cases/`, `src/identity/`, `src/integrations/`, `src/memory/`, `src/orchestration/`, `src/permissions/`, `src/reporting/`, `src/schemas/`, `src/tools/`, `src/validation/`, `src/workflows/`, `src/main.py`, `src/worker.py`.
-2. **Essential Test Files (`tests/`):**
-   - All unit, security, RBAC, Phase 16–23 tests preserved intact.
-3. **Essential Deployment & Configuration Files:**
-   - `Dockerfile`, `pyproject.toml`, `.gitignore`, `.env.example`, `README.md`.
-4. **Essential Database & Security Files:**
-   - `migrations/0001`–`0008` and `rollback_0007`–`rollback_0008`
-   - `phase20_supabase_preflight.sql`, `phase20_supabase_postflight.sql`
-   - `scripts/phase22_live_postgres_rls_smoke.py`, `scripts/db/*`, `scripts/trace_sherlock.py`
-   - Test-referenced Phase 16 SQL drafts kept in root (`PHASE16_RLS_MIGRATION_DRAFT.sql`, `PHASE16_RLS_ROLLBACK_DRAFT.sql`, `PHASE16_PRE_MIGRATION_ACL_RECONCILIATION_DRAFT.sql`, `PHASE16_SUPABASE_READONLY_PRIVILEGE_AUDIT.sql`).
-5. **Active Documentation Kept in Root & `docs/`:**
-   - Root: `README.md`, `PHASE19_FRONTEND_INTEGRATION_CONTRACTS.md`, `PHASE20_SUPABASE_MIGRATION_RUNBOOK.md`, `PHASE21_RUNTIME_DATABASE_AUDIT.md`, `PHASE21_1_ACTOR_CONTEXT_FIX_REPORT.md`, `PHASE22_LIVE_POSTGRES_RLS_VALIDATION.md`, `PHASE22_LIVE_POSTGRESQL_FINAL_REPORT.md`, `PHASE23_RENDER_POSTGRES_READINESS_AUDIT.md`, `REPOSITORY_CLEANUP_AUDIT.md`.
-   - `docs/`: `AGENT_RESPONSIBILITY_MATRIX.md`, `DEPLOYMENT_GUIDE.md`, `MULTI_AGENT_WORKFLOW.md`, `SECURITY_AND_PERMISSION_ARCHITECTURE.md`.
-6. **Historical Documentation (`docs/archive/`):**
-   - Moved historical Phase 0–18 reports and earlier database/status markdown files from root and `docs/` into `docs/archive/` with original filenames preserved.
-7. **Generated Files & Caches (Excluded via `.gitignore`):**
-   - `.venv/`, `.mypy_cache/`, `.pytest_cache/`, `.ruff_cache/`, `__pycache__/`, `*.pyc`, `.vscode/`.
-   - Removed generated build metadata `finsight_nexus_agent.egg-info/`.
-8. **Source Code Inspection:**
-   - `ruff check .` (0 issues) and `mypy src` (0 issues across 113 source files) confirm no dead imports or unreferenced/broken modules. All `src/` modules are preserved.
+**Date:** 2026-12-26
+**Baseline:** `main` at `dc66ed7` (with uncommitted Phase 29.5–29.6 changes)
+**Mode:** Read-only audit only — **zero files deleted**.
 
 ---
 
-## 2. Environment & Secret Protection
+## 1. Repository Inventory Summary
 
-- `git ls-files ".env*"` confirms **only `.env.example`** is tracked; `.env` is **not tracked** and is excluded by `.gitignore` (`.env`, `.env.*`, `!.env.example`).
-- Local `.env` was never read, printed, or deleted.
-- **Credential Rotation Recommendation:** Because a previously supplied project ZIP archive contained `.env`, **rotating all credentials contained in that `.env` file** (Supabase keys/JWT secret, database passwords, Gemini API key, RAG keys) is **strongly recommended** if that archive left your local machine.
+- **Total non-`.venv` / non-`.git` files inspected:** `856`
+  - **Source, test, migration, script, config, and doc files:** `505`
+    - `src/`: `113` files
+    - `tests/`: `102` files (including `tests/phase29/`)
+    - `docs/`: `225` files (`4` active architecture/workflow/deployment docs + `221` archived reports in `docs/archive/`)
+    - `migrations/`: `12` files (`0001`–`0009` + `rollback_0007`–`0009`)
+    - `scripts/`: `9` files (`6` in `scripts/db/`, `phase22_live_postgres_rls_smoke.py`, `phase29_3_verify_staging_connection.py`, `trace_sherlock.py`)
+    - `<root>`: `43` files (config, Phase 16/19–29.6 SQL & Markdown deliverables, `README.md`, `Dockerfile`, `pyproject.toml`)
+    - `.vscode/`: `1` file
+  - **Generated cache files:** `351` files across `59` cache directories (`.mypy_cache/`, `.pytest_cache/`, `.ruff_cache/`, and `56` `__pycache__/` directories; all excluded by `.gitignore`)
+- **Empty files:** `0`
+- **Exact duplicate non-cache files:** `1` group — `tests/phase13/__init__.py`, `tests/phase14/__init__.py`, `tests/phase15/__init__.py` (Python package markers; **must preserve**).
 
 ---
 
-## 3. Clean ZIP Distribution Plan
+## 2. Categorized File Inventory
 
-When creating a clean distributable archive of the repository, exclude:
-- `.git/`
-- `.venv/`
-- `.env` and any `.env.*` (except `.env.example`)
-- `.mypy_cache/`, `.pytest_cache/`, `.ruff_cache/`, `**/__pycache__/`, `*.pyc`, `*.pyo`, `*.egg-info/`, `build/`, `dist/`, `htmlcov/`, `.coverage`
-- `.vscode/`, `.idea/`, `.DS_Store`, `Thumbs.db`
+### Category A — Safe to Delete (Caches Only)
+- `.mypy_cache/`, `.pytest_cache/`, `.ruff_cache/`, and `56` `__pycache__/` directories (`351` generated files).
+- **Risk:** None (auto-regenerated by `pytest`, `mypy`, `ruff`, and Python; already ignored by `.gitignore`).
+
+### Category B — Review Before Deletion / Archival
+
+1. **Five Untracked Pre-Phase 29 Reports (Recommend: Archive to `docs/archive/`, DO NOT DELETE):**
+   - `ATLAS_CHART_DATA_INVESTIGATION.md` — Documents the `chart.series` vs `chart.data` schema-shape mismatch on `dash-96797fd75e8c` (not duplicated elsewhere).
+   - `PHASE27_ATLAS_BACKEND_INVESTIGATION.md` — Documents hardcoded `SyntheticAtlasFixtureSource` origin and `dashboards.py` vs `orchestrator.py` wiring.
+   - `PHASE28_ATLAS_SQL_SECURITY_REVIEW.md` — Documents `0005` SQL security findings and `public.*` column dependencies.
+   - `PHASE28_1_ATLAS_SQL_REMEDIATION_PLAN.md` — Documents the `0005` function-owner vs caller privilege matrix that shaped `0009`.
+   - `PHASE28_2_ATLAS_TRUSTED_IDENTITY_REVIEW.md` — Documents `SECURITY DEFINER` GUC spoofing resistance and trust-boundary analysis.
+   - **Risk if deleted:** Loss of unique diagnostic and security-design rationale behind `0009`. Archiving to `docs/archive/` keeps root clean while preserving audit history.
+
+2. **Unreferenced Debug Script (Optional Deletion):**
+   - `scripts/trace_sherlock.py` (`1,395` bytes) — One-off `IntentClassifier` debug script for a single hardcoded SHERLOCK prompt; unreferenced by `src/`, `tests/`, `README.md`, or `pyproject.toml`.
+   - **Risk if deleted:** Low (only removes an ad-hoc developer trace helper).
+
+3. **Superseded Root Cleanup Report (Optional Archival):**
+   - `REPOSITORY_CLEANUP_REPORT.md` (Phase 24/25 cleanup summary, tracked in `2d095cc`).
+   - **Risk if deleted:** Low; safer to archive to `docs/archive/` than delete.
+
+### Category C — Must Preserve
+- **Active Source Code:** All `113` files in `src/` (including Phase 29.3 staging isolation in `src/config/settings.py`, `src/config/logging.py`, `src/data_access/db.py`, `src/data_access/test_safety.py`, and Phase 29.6 ATLAS live gateway integration in `src/data_access/live_tool_fetchers.py`).
+- **Tests & Fixtures:** All `102` files in `tests/` (including `tests/phase29/` and updated `tests/phase15/` tests).
+- **Migrations & Database Scripts:** All `12` files in `migrations/` (`0001`–`0009` + `rollback_0007`–`0009`), all `6` files in `scripts/db/`, `scripts/phase22_live_postgres_rls_smoke.py`, `scripts/phase29_3_verify_staging_connection.py`, `PHASE16_*.sql`, `phase20_*.sql`, `phase29_2_staging_preflight.sql`, and `phase29_atlas_verify.sql`.
+- **Active Docs & Config:** `README.md`, `Dockerfile`, `pyproject.toml`, `.env.example`, `.gitignore`, `docs/AGENT_RESPONSIBILITY_MATRIX.md`, `docs/DEPLOYMENT_GUIDE.md`, `docs/MULTI_AGENT_WORKFLOW.md`, `docs/SECURITY_AND_PERMISSION_ARCHITECTURE.md`, `docs/archive/` (`221` files), and all `PHASE29_*` reports (including `PHASE29_5_STAGING_VERIFICATION_REPORT.md` and `PHASE29_6_ATLAS_LIVE_GATEWAY_INTEGRATION_REPORT.md`).
+- **Earlier Tracked Phase 19–23 Root Docs:** `PHASE19_FRONTEND_INTEGRATION_CONTRACTS.md`, `PHASE20_SUPABASE_MIGRATION_RUNBOOK.md`, `PHASE21_*`, `PHASE22_*`, `PHASE23_*` (referenced by operational runbooks/audit trail; preserve or archive only with explicit approval).
+
+### Category D — Must Never Delete
+- `.env` (local configuration; untracked and ignored by `.gitignore`)
+- `.git/` (repository metadata)
+- `.venv/` (local Python virtual environment)
+- Any files outside this repository.
+
+---
+
+## 3. Recommended Action Plan (Awaiting Approval)
+
+1. **Delete (Optional):** `scripts/trace_sherlock.py` and local cache directories (`.mypy_cache/`, `.pytest_cache/`, `.ruff_cache/`, `__pycache__/`).
+2. **Archive (Recommended over Deletion):** Move the 5 untracked Phase 26–28 reports (`ATLAS_CHART_DATA_INVESTIGATION.md`, `PHASE27_ATLAS_BACKEND_INVESTIGATION.md`, `PHASE28_ATLAS_SQL_SECURITY_REVIEW.md`, `PHASE28_1_ATLAS_SQL_REMEDIATION_PLAN.md`, `PHASE28_2_ATLAS_TRUSTED_IDENTITY_REVIEW.md`) into `docs/archive/` rather than deleting them, preserving historical security decisions.
+3. **Preserve:** All Phase 29–29.6 code, migrations, SQL scripts, tests, and reports.
+
+---
+
+## 4. Post-Approval Verification Plan
+
+After executing only the user-approved cleanup actions:
+1. `.\.venv\Scripts\ruff.exe check .`
+2. `.\.venv\Scripts\mypy.exe src`
+3. `.\.venv\Scripts\python.exe -m pytest -q`
+4. `git diff --check`
+5. `git status --short` (confirm Phase 29.6 files intact and `.env`/secrets unstaged).
+
+---
+
+## 5. Approved Cleanup Execution Results (2026-12-26)
+
+1. **Archived Reports (`docs/archive/`, exact SHA-256 preserved, zero overwrites):**
+   - `ATLAS_CHART_DATA_INVESTIGATION.md` -> `docs/archive/ATLAS_CHART_DATA_INVESTIGATION.md` (`sha256: e41e5e4dc4bcf8ea587e9526a430ded9278553690f22a0e9218fe53957757318`)
+   - `PHASE27_ATLAS_BACKEND_INVESTIGATION.md` -> `docs/archive/PHASE27_ATLAS_BACKEND_INVESTIGATION.md` (`sha256: 3272e8ea27f36707da173376b6f2aa89442812758795c56c523187b414442ff9`)
+   - `PHASE28_ATLAS_SQL_SECURITY_REVIEW.md` -> `docs/archive/PHASE28_ATLAS_SQL_SECURITY_REVIEW.md` (`sha256: 745ce2d8cce7c91fb607a4848c6e3a03732cf5d6f66ca42bce330555bd11ae5a`)
+   - `PHASE28_1_ATLAS_SQL_REMEDIATION_PLAN.md` -> `docs/archive/PHASE28_1_ATLAS_SQL_REMEDIATION_PLAN.md` (`sha256: 7199dda9074318e8849071e7b2adcd1b634a84508b350b275105d1eabef2c0a0`)
+   - `PHASE28_2_ATLAS_TRUSTED_IDENTITY_REVIEW.md` -> `docs/archive/PHASE28_2_ATLAS_TRUSTED_IDENTITY_REVIEW.md` (`sha256: 0c74fdf99d55e60263cc660ff9156abe9bbc725bdbb42522b4f87661c8621b1e`)
+   - `REPOSITORY_CLEANUP_REPORT.md` -> `docs/archive/REPOSITORY_CLEANUP_REPORT_PHASE25.md` (`sha256: 2ced03c83f226e81081a498d3812b33d0e235072cc8f869e07ab0489ffa7f0c8`; suffixed to avoid overwriting the existing `docs/archive/REPOSITORY_CLEANUP_REPORT.md`).
+2. **Deleted Approved Debug Script:**
+   - `scripts/trace_sherlock.py`
+3. **Cache Cleanup:**
+   - Removed `59` local cache directories (`.mypy_cache/`, `.pytest_cache/`, `.ruff_cache/`, and `56` `__pycache__/` directories). *(Subsequently regenerated by running `ruff`, `mypy`, and `pytest` below; all remain gitignored.)*
+4. **Post-Cleanup Verification:**
+   - `.\.venv\Scripts\ruff.exe check .`: Passed (`All checks passed!`)
+   - `.\.venv\Scripts\mypy.exe src`: Passed (`Success: no issues found in 113 source files`)
+   - `.\.venv\Scripts\python.exe -m pytest -q`: `642 passed, 11 skipped, 1 warning in 42.68s`
+   - `git diff --check`: Passed (exit code `0`)
+   - Phase 29.6 files (`src/data_access/live_tool_fetchers.py`, `tests/phase29/test_atlas_live_gateway_integration.py`, `tests/phase15/*`, `PHASE29_5_STAGING_VERIFICATION_REPORT.md`, `PHASE29_6_ATLAS_LIVE_GATEWAY_INTEGRATION_REPORT.md`) intact; zero files staged; `.env` untracked.

@@ -172,17 +172,17 @@ async def test_orchestrator_live_mode_fails_closed_without_db_and_sets_is_mock_f
     assert result.contains_mock_data is False
     assert set(result.data_sources.values()) == {"supabase_rls"}
 
-    # Unsupported ATLAS live analytics fails closed (never falls back to synthetic fixtures)
+    # Live ATLAS gateway executes without falling back to synthetic fixtures
     atlas_status, _atlas_plan, atlas_result, _atlas_error = await orch.run_task(
         task_id=uuid4(),
         identity=admin_identity,
         query="Analyze merchant trends and customer segments",
         customer_id=cid,
     )
-    assert atlas_status == TaskStatus.FAILED
+    assert atlas_status == TaskStatus.COMPLETED
     assert atlas_result is not None
     assert atlas_result.contains_mock_data is False
-    assert any(a.value == "atlas" for a in atlas_result.failed_agents)
+    assert atlas_result.failed_agents == []
 
 
 def test_m3_sql_gateway_migration_uses_security_invoker_and_revokes_public() -> None:
